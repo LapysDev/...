@@ -3,7 +3,7 @@
 /*   PowerShell: New-NetFirewallRule -Action Allow -Direction Inbound -DisplayName "LapysDev Server" -LocalPort 8000 -Profile Private -Program (Resolve-Path "C:\LapysDev\tools\localhost.exe").Path -Protocol TCP -RemoteAddress LocalSubnet4 */
 /* localhost [--bind 127.0.0.1 | --lan] [--help] [--port 8000] [--root "C:/LapysDev"] [--shutdown] */
 #include <cctype>   // --> ::std::tolower(…)
-#include <cstddef>  // --> ::std::size_t
+#include <cstddef>  // --> SIZE_MAX; ::std::size_t
 #include <cstdio>   // --> ::std::FILE; stdout; ::std::fclose(…), ::std::fopen(…), ::std::fputs(…), ::std::fread(…), ::std::sprintf(…)
 #include <cstdlib>  // --> ::std::calloc(…), ::std::free(…), ::std::getenv(…), ::std::malloc(…), ::std::realloc(…)
 #include <cstring>  // --> ::std::memchr(…), ::std::memcpy(…), ::std::memmove(…), ::std::strcmp(…), ::std::strchr(…), ::std::strlen(…), ::std::strpbrk(…), ::std::strrchr(…), ::std::strstr(…)
