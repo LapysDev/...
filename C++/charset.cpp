@@ -1320,40 +1320,47 @@ extern "C" ::std::size_t unicode(unsigned char const character[], enum format::e
   // ->> A validated UTF-7 shifted run yields one scalar per call; keep the source
   //     pointer at the run's start until the last scalar has been delivered.
   struct unicode /* final */ {
-    static ::std::size_t shifted(unsigned char const character[], struct state* const state, bool const imap) /* noexcept */ {
-      ::uint_least16_t highSurrogate = 0u;
-      for (; state -> utf7.offset < state -> utf7.byteCount; ) {
-        unsigned const byte = character[state -> utf7.offset++];
-        int const digit =
-          byte >= 'A' and byte <= 'Z' ? static_cast<int>(byte - 'A') :
-          byte >= 'a' and byte <= 'z' ? static_cast<int>(byte - 'a' + 26u) :
-          byte >= '0' and byte <= '9' ? static_cast<int>(byte - '0' + 52u) :
-          byte == '+' ? 62 : byte == (imap ? ',' : '/') ? 63 : -1;
-        if (digit < 0) break; // ->> '-' or UTF-7's implicit run terminator
-        state -> utf7.bits = (state -> utf7.bits << 6) | static_cast<unsigned>(digit);
-        state -> utf7.bitCount += 6u;
-        if (state -> utf7.bitCount < 16u) continue;
-        state -> utf7.bitCount -= 16u;
-        ::uint_least16_t const unit = static_cast< ::uint_least16_t>((state -> utf7.bits >> state -> utf7.bitCount) & 0xFFFFu);
-        state -> utf7.bits &= (static_cast< ::uint_least32_t>(1u) << state -> utf7.bitCount) - 1u;
-        if (unit >= 0xD800u and unit <= 0xDBFFu) { highSurrogate = unit; continue; }
+    static ::std::size_t shifted(unsigned char const character[], enum format::encoding const encoding, struct state* const state) /* noexcept */ {
+      for (::uint_least16_t highSurrogate = 0u; state -> utf7.byteCount != state -> utf7.offset; ) {
+        if      (character[state -> utf7.offset++] == '+')                                            state -> utf7.bits = (state -> utf7.bits << 6u) | 62u;
+        else if (character[state -> utf7.offset]   == (format::UTF_7_IMAP == encoding ? ',' : '/'))   state -> utf7.bits = (state -> utf7.bits << 6u) | 63u;
+        else if (character[state -> utf7.offset]   >= 'A' and character[state -> utf7.offset] <= 'Z') state -> utf7.bits = (state -> utf7.bits << 6u) | ((character[state -> utf7.offset] - 'A'));
+        else if (character[state -> utf7.offset]   >= 'a' and character[state -> utf7.offset] <= 'z') state -> utf7.bits = (state -> utf7.bits << 6u) | ((character[state -> utf7.offset] - 'a') + 26u);
+        else if (character[state -> utf7.offset]   >= '0' and character[state -> utf7.offset] <= '9') state -> utf7.bits = (state -> utf7.bits << 6u) | ((character[state -> utf7.offset] - '0') + 52u);
+        else                                                                                          break; // ->> '-' or UTF-7's implicit run terminator
 
-        ::std::size_t const scalar = highSurrogate ?
-          0x10000u + ((highSurrogate - 0xD800u) << 10) + (unit - 0xDC00u) : unit;
-        --state -> utf7.remainingCount;
-        state -> characterCount = 1u;
-        if (state -> utf7.remainingCount == 0u) {
-          state -> offset += state -> utf7.byteCount;
+        state -> utf7.bitCount += 6u;
+
+        if (state -> utf7.bitCount >= 16u) {
+          ::std::size_t    scalar;
+          ::uint_least16_t unit;
+
+          // ...
+          state -> utf7.bitCount -= 16u;
+          unit                    = (state -> utf7.bits >> state -> utf7.bitCount) & 0xFFFFu;
+          state -> utf7.bits     &= (static_cast< ::uint_least32_t>(1u) << state -> utf7.bitCount) - 1u;
+
+          if (unit >= 0xD800u and unit <= 0xDBFFu) {
+            highSurrogate = unit;
+            continue;
+          }
+
+          scalar = highSurrogate ? 0x10000u + ((highSurrogate - 0xD800u) << 10) + (unit - 0xDC00u) : unit;
+          state -> utf7.remainingCount--;
+          state -> characterCount = 1u;
+          state -> offset        += 0u == state -> utf7.remainingCount ? state -> utf7.byteCount : 0u;
+
+          return scalar;
         }
-        return scalar;
       }
+
       return state::MALFORMED; // ->> Inconsistent UTF-7 parser state
     }
   };
 
-  bool const imap = encoding == format::UTF_7_IMAP;
-  if (state != NULL and (encoding == format::UTF_7 or imap) and state -> utf7.remainingCount != 0u)
-    return unicode::shifted(character, state, imap);
+  /* ... */
+  if ((format::UTF_7 == encoding or format::UTF_7_IMAP == encoding) and (NULL != state and 0u != state -> utf7.remainingCount))
+  return unicode::shifted(character, encoding, state);
 
   // Restrict byte-mapped encodings to explicitly supplied Unicode mappings.
   // Multibyte multibyte formats use embedded mappings and GB18030 range conversion.
@@ -1721,7 +1728,7 @@ extern "C" ::std::size_t unicode(unsigned char const character[], enum format::e
       cursor->utf7.offset     = 1u;
       cursor->utf7.remainingCount = cursor->characterCount;
       cursor->offset              = position;
-      return unicode::shifted(character, cursor, imap);
+      return unicode::shifted(character, encoding, cursor);
     }
     default:;
   }

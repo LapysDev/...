@@ -1,0 +1,7 @@
+{
+  "description": "🌈 Animated caret and selection trails for Sublime Text 4 and later",
+  "name": "Polytrail",
+  "platforms": ["*"],
+  "sublime_text": ">=4050",
+  "version": "0.2.0"
+}
