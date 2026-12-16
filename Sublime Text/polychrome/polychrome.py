@@ -2,45 +2,45 @@
 # Queued → Encoding (Cache) → Parsing → Painting → Ready
 from __future__ import annotations
 from array      import array
-from typing     import Any, Dict, Generator, List, Match, Optional, Set, Tuple, TYPE_CHECKING, cast
+from typing     import Any, Dict, Final, Generator, List, Literal, Match, Optional, Set, Tuple, TYPE_CHECKING, cast
 
 import bisect, io, json, os, re
-import sublime, sublime_plugin
+import sublime, sublime_plugin # pyright: ignore[reportMissingModuleSource]
 
 # ...
-BUFFER_CHARACTER_LIMIT : int                                     = 67108864 # ->> 64 million characters
-CHANGE_LISTENERS       : Dict[int, PolychromeTextChangeListener] = {}
-CHUNK_SIZE             : int                                     = 16384 # ->> Shared encoding and painting chunk size
-COLORS                 : Tuple    [str,           ...]           = ("#FF6060", "#FF9F3F", "#FFCF60", "#60CF60", "#60FFFF", "#6090FF", "#C060FF", "#FF60C0")
-DELIMITERS             : Tuple    [CharacterPair, ...]           = (("(", ")"), ("[", "]"), ("{", "}"), ("᚛", "᚜"), ("‹", "›"), ("«", "»"), ("❨", "❩"), ("❪", "❫"), ("❬", "❭"), ("❮", "❯"), ("❰", "❱"), ("❲", "❳"), ("❴", "❵"), ("⟅", "⟆"), ("⟦", "⟧"), ("⟨", "⟩"), ("⟪", "⟫"), ("⟬", "⟭"), ("⟮", "⟯"), ("⦃", "⦄"), ("⦅", "⦆"), ("⦗", "⦘"), ("⧘", "⧙"), ("⧚", "⧛"), ("⸨", "⸩"), ("〈", "〉"), ("《", "》"), ("「", "」"), ("『", "』"), ("【", "】"), ("〔", "〕"), ("〖", "〗"), ("〘", "〙"), ("〚", "〛"), ("﴾", "﴿"), ("﹙", "﹚"), ("﹛", "﹜"), ("﹝", "﹞"), ("（", "）"), ("［", "］"), ("｛", "｝"), ("｟", "｠"), ("｢", "｣"))
-DELIMITER_MAP          : Dict     [str,           str]           = dict     ((closing, opening) for opening, closing in DELIMITERS)
-DELIMITER_SET          : frozenset[str]                          = frozenset("".join(opening + closing for opening, closing in DELIMITERS))
-DOCUMENT_CACHE         : Dict     [int, "DocumentCache"]         = {}
-DOCUMENT_VIEWPORT_CACHE: Dict     [int, "ViewportCache"]         = {}
-IGNORED_SCOPE_SELECTOR : str                                     = "comment, constant"
-MULTI_LINE_QUOTES      : Tuple[CharacterPair, ...]               = (("'", "'"), ("\"", "\""), ("“", "”"), ("`", "`"), ("ˋ", "ˊ"), ("⹁", ","), ("❛", "❜"), ("❝", "❞"), ("«", "»"), ("「", "」"), ("『", "』"))
-PACKAGE_NAME           : str                                     = "Polychrome"
-PACKAGE_VERSION        : str                                     = "3.5.4"
-PENDING_CHANGES        : Dict[int, PendingChanges]               = {}
-POSITION_LIMIT         : int                                     = (1 << 32) - 1 # ->> Unsigned 32-bit character positions
-POLYCHROME_SCOPES      : Tuple[str, ...]                         = tuple("polychrome.depth." + str(depth) for depth in range(len(COLORS)))
-PREPROCESSOR_PATTERNS  : Dict [str, re.Pattern[str]]             = {"cpp": re.compile(r"#[ \t]*(elifdef|elifndef|elif|else|endif|ifdef|ifndef|if)\b"), "haxe": re.compile(r"#[ \t]*(elseif|else|end|if)\b"), "swift": re.compile(r"#[ \t]*(elseif|else|endif|if)\b"), "vb": re.compile(r"#[ \t]*(elseif|else|end[ \t]+if|if)\b", re.IGNORECASE)}
-QUOTE_MAP              : Dict [str, str]                         = dict(MULTI_LINE_QUOTES + (("/", "/"), ("‘", "’")))
-REGION_FLAGS           : sublime.RegionFlags                     = cast("sublime.RegionFlags", sublime.DRAW_NO_OUTLINE | getattr(sublime, "HIDE_ON_MINIMAP", 0))
-REGION_KEYS            : Tuple[str, ...]                         = POLYCHROME_SCOPES
-REGION_SCOPES          : Tuple[str, ...]                         = ("region.redish", "region.orangish", "region.yellowish", "region.greenish", "region.cyanish", "region.bluish", "region.purplish", "region.pinkish")
-REPAINT_DELAY          : int                                     = 150
-REPAINT_JOBS           : Dict[int, RepaintJob]                   = {}
-REPAINT_STEP_DELAY     : int                                     = 2
-SINGLE_LINE_QUOTES     : Tuple[CharacterPair, ...]               = (("‘", "’"), ) # --> (…, ("/", "/"))
-SINGLE_LINE_QUOTE_MAP  : Dict [str,           str]               = dict(SINGLE_LINE_QUOTES)
-STATUS_KEY             : str                                     = "polychrome.progress"
-SYNTAX_HIGHLIGHT_LIMIT : int                                     = 16384
-TOKEN_CHARACTERS       : Tuple     [str, ...]                    = tuple(sorted(DELIMITER_SET | frozenset("".join(opening + closing for opening, closing in MULTI_LINE_QUOTES + SINGLE_LINE_QUOTES)) | frozenset("#\\\r\n")))
-TOKEN_INDEX            : Dict      [str, int]                    = dict ((token, index) for index, token in enumerate(TOKEN_CHARACTERS))
-TOKEN_PATTERN          : re.Pattern[str]                         = re.compile("[" + re.escape("".join(TOKEN_CHARACTERS)) + "]")
-VIEWPORT_POLL_DELAY    : int                                     = 250
-VIEWPORT_POLLING       : bool                                    = False
+BUFFER_CHARACTER_LIMIT : Final[int]                                     = 67108864 # ->> 64 million characters
+CHANGE_LISTENERS       : Final[Dict[int, PolychromeTextChangeListener]] = {}
+CHUNK_SIZE             : Final[int]                                     = 16384 # ->> Shared encoding and painting chunk size
+COLORS                 : Final[Tuple    [str,           ...]]           = ("#FF6060", "#FF9F3F", "#FFCF60", "#60CF60", "#60FFFF", "#6090FF", "#C060FF", "#FF60C0")
+DELIMITERS             : Final[Tuple    [CharacterPair, ...]]           = (("(", ")"), ("[", "]"), ("{", "}"), ("᚛", "᚜"), ("‹", "›"), ("«", "»"), ("❨", "❩"), ("❪", "❫"), ("❬", "❭"), ("❮", "❯"), ("❰", "❱"), ("❲", "❳"), ("❴", "❵"), ("⟅", "⟆"), ("⟦", "⟧"), ("⟨", "⟩"), ("⟪", "⟫"), ("⟬", "⟭"), ("⟮", "⟯"), ("⦃", "⦄"), ("⦅", "⦆"), ("⦗", "⦘"), ("⧘", "⧙"), ("⧚", "⧛"), ("⸨", "⸩"), ("〈", "〉"), ("《", "》"), ("「", "」"), ("『", "』"), ("【", "】"), ("〔", "〕"), ("〖", "〗"), ("〘", "〙"), ("〚", "〛"), ("﴾", "﴿"), ("﹙", "﹚"), ("﹛", "﹜"), ("﹝", "﹞"), ("（", "）"), ("［", "］"), ("｛", "｝"), ("｟", "｠"), ("｢", "｣"))
+DELIMITER_MAP          : Final[Dict     [str,           str]]           = dict     ((closing, opening) for opening, closing in DELIMITERS)
+DELIMITER_SET          : Final[frozenset[str]]                          = frozenset("".join(opening + closing for opening, closing in DELIMITERS))
+DOCUMENT_CACHE         : Final[Dict     [int, "DocumentCache"]]         = {}
+DOCUMENT_VIEWPORT_CACHE: Final[Dict     [int, "ViewportCache"]]         = {}
+IGNORED_SCOPE_SELECTOR : Final[str]                                     = "comment, constant"
+MULTI_LINE_QUOTES      : Final[Tuple[CharacterPair, ...]]               = (("'", "'"), ("\"", "\""), ("“", "”"), ("`", "`"), ("ˋ", "ˊ"), ("⹁", ","), ("❛", "❜"), ("❝", "❞"), ("«", "»"), ("「", "」"), ("『", "』"))
+PACKAGE_NAME           : Final[str]                                     = "Polychrome"
+PACKAGE_VERSION        : Final[str]                                     = "3.5.4"
+PENDING_CHANGES        : Final[Dict[int, PendingChanges]]               = {}
+POSITION_LIMIT         : Final[int]                                     = (1 << 32) - 1 # ->> Unsigned 32-bit character positions
+POLYCHROME_SCOPES      : Final[Tuple[str, ...]]                         = tuple("polychrome.depth." + str(depth) for depth in range(len(COLORS)))
+PREPROCESSOR_PATTERNS  : Final[Dict [str, re.Pattern[str]]]             = {"cpp": re.compile(r"#[ \t]*(elifdef|elifndef|elif|else|endif|ifdef|ifndef|if)\b"), "haxe": re.compile(r"#[ \t]*(elseif|else|end|if)\b"), "swift": re.compile(r"#[ \t]*(elseif|else|endif|if)\b"), "vb": re.compile(r"#[ \t]*(elseif|else|end[ \t]+if|if)\b", re.IGNORECASE)}
+QUOTE_MAP              : Final[Dict [str, str]]                         = dict(MULTI_LINE_QUOTES + (("/", "/"), ("‘", "’")))
+REGION_FLAGS           : Final[sublime.RegionFlags]                     = cast("sublime.RegionFlags", sublime.DRAW_NO_OUTLINE | getattr(sublime, "HIDE_ON_MINIMAP", 0))
+REGION_KEYS            : Final[Tuple[str, ...]]                         = POLYCHROME_SCOPES
+REGION_SCOPES          : Final[Tuple[str, ...]]                         = ("region.redish", "region.orangish", "region.yellowish", "region.greenish", "region.cyanish", "region.bluish", "region.purplish", "region.pinkish")
+REPAINT_DELAY          : Final[int]                                     = 150
+REPAINT_JOBS           : Final[Dict[int, RepaintJob]]                   = {}
+REPAINT_STEP_DELAY     : Final[int]                                     = 2
+SINGLE_LINE_QUOTES     : Final[Tuple[CharacterPair, ...]]               = (("‘", "’"), ) # --> (…, ("/", "/"))
+SINGLE_LINE_QUOTE_MAP  : Final[Dict [str,           str]]               = dict(SINGLE_LINE_QUOTES)
+STATUS_KEY             : Final[str]                                     = "polychrome.progress"
+SYNTAX_HIGHLIGHT_LIMIT : Final[int]                                     = 16384
+TOKEN_CHARACTERS       : Final[Tuple     [str, ...]]                    = tuple(sorted(DELIMITER_SET | frozenset("".join(opening + closing for opening, closing in MULTI_LINE_QUOTES + SINGLE_LINE_QUOTES)) | frozenset("#\\\r\n")))
+TOKEN_INDEX            : Final[Dict      [str, int]]                    = dict ((token, index) for index, token in enumerate(TOKEN_CHARACTERS))
+TOKEN_PATTERN          : Final[re.Pattern[str]]                         = re.compile("[" + re.escape("".join(TOKEN_CHARACTERS)) + "]")
+VIEWPORT_POLL_DELAY    : Final[int]                                     = 250
+VIEWPORT_POLLING       : bool                                           = False
 
 # ...
 CharacterPair     = Tuple    [str, str]
@@ -62,23 +62,23 @@ ViewportLayout    = Tuple    [LayoutPoint, LayoutPoint]
 
 class DocumentCache:
   def __init__(self, revision: int, syntax: Any) -> None:
-    self.after        : Interval                = (0, 0)
-    self.before       : Interval                = (0, 0)
-    self.codes        : array                   = array("I")
-    self.covered      : int                     = 0
-    self.paint_window : Interval                = (-1, -1)
-    self.points       : array                   = array("I")
-    self.ready        : bool                    = False
-    self.revision     : int                     = revision
-    self.scope_ids    : Dict[str, int]          = {}
-    self.scope_ignored: Dict[str, bool]         = {}
-    self.status_bytes : int                     = 0
-    self.syntax       : Any                     = syntax
-    self.viewport     : Optional[ViewportCache] = None
+    self.after        : Interval                       = (0, 0)
+    self.before       : Interval                       = (0, 0)
+    self.codes        : Final[array[int]]              = array("I")
+    self.covered      : int                            = 0
+    self.paint_window : Interval                       = (-1, -1)
+    self.points       : array[int]                     = array("I")
+    self.ready        : bool                           = False
+    self.revision     : int                            = revision
+    self.scope_ids    : Final[Dict[str, int]]          = {}
+    self.scope_ignored: Final[Dict[str, bool]]         = {}
+    self.status_bytes : int                            = 0
+    self.syntax       : Final   [Any]                  = syntax
+    self.viewport     : Optional[ViewportCache]        = None
 
   def ensure_position_capacity(self, size: int) -> None:
-    points         : array
-    viewport_points: Optional[array]
+    points         : array[int]
+    viewport_points: Optional[array[int]]
 
     # ... ->> Upgrade in place when the full active document exceeds `uint32` and never downgrade before this document cache is discarded
     if size <= POSITION_LIMIT or self.points.typecode == "Q":
@@ -107,6 +107,7 @@ class PolychromeEventListener(sublime_plugin.EventListener):
     _prune_inactive()
 
   def on_deactivated_async(self, view: sublime.View) -> None:
+    del view # ->> Required by the event API but unused here
     _prune_inactive()
 
   def on_load_async(self, view: sublime.View) -> None:
@@ -158,7 +159,7 @@ class PolychromeRepaintCommand(sublime_plugin.ApplicationCommand):
 if TYPE_CHECKING or hasattr(sublime_plugin, "TextChangeListener"):
   class PolychromeTextChangeListener(sublime_plugin.TextChangeListener):
     def on_text_changed_async(self, changes: List[sublime.TextChange]) -> None:
-      updates: List[TextChange] = [(change.a.pt, change.b.pt, change.str) for change in changes]
+      updates: Final[List[TextChange]] = [(change.a.pt, change.b.pt, change.str) for change in changes]
 
       # ...
       for view in self.buffer.views():
@@ -167,17 +168,17 @@ if TYPE_CHECKING or hasattr(sublime_plugin, "TextChangeListener"):
           _schedule_repaint(view)
 
 class ViewportCache:
-  def __init__(self, begin: int, end: int, revision: int, position_typecode: str = "I") -> None:
-    self.begin   : int            = begin
-    self.codes   : array          = array("I")
-    self.end     : int            = end
-    self.layout  : ViewportLayout = ((0.0, 0.0), (0.0, 0.0))
-    self.points  : array          = array(position_typecode)
-    self.revision: int            = revision
+  def __init__(self, begin: int, end: int, revision: int, position_typecode: Literal["I", "Q"] = "I") -> None:
+    self.begin   : Final[int]        = begin
+    self.codes   : Final[array[int]] = array("I")
+    self.end     : Final[int]        = end
+    self.layout  : ViewportLayout    = ((0.0, 0.0), (0.0, 0.0))
+    self.points  : array[int]        = array(position_typecode)
+    self.revision: Final[int]        = revision
 
 # ...
 def _encode(view: sublime.View, cache: DocumentCache, begin: int, end: int) -> Generator[int, None, ViewportCache]:
-  segment: ViewportCache = ViewportCache(begin, end, view.change_count(), cache.points.typecode)
+  segment: Final[ViewportCache] = ViewportCache(begin, end, view.change_count(), cast("Literal['I', 'Q']", cache.points.typecode))
 
   # ... ->> Positions follow the document width; Scope/ token codes remain `uint32`
   for position in range(begin, end, CHUNK_SIZE):
@@ -248,7 +249,7 @@ def _is_active_view(view: Optional[sublime.View]) -> bool:
   return False
 
 def _paint(view: sublime.View, revision: int, points_by_depth: PaintPoints) -> RepaintSteps:
-  scopes: Tuple[str, ...] = POLYCHROME_SCOPES if int(sublime.version()) >= 3150 and bool(view.settings().get("color_scheme")) else REGION_SCOPES
+  scopes: Final[Tuple[str, ...]] = POLYCHROME_SCOPES if int(sublime.version()) >= 3150 and bool(view.settings().get("color_scheme")) else REGION_SCOPES
 
   # ...
   for depth, points in enumerate(points_by_depth):
@@ -285,25 +286,25 @@ def _paint_string_pairs(entries: List[StringDelimiter], points_by_depth: PaintPo
         points_by_depth[depth % len(COLORS)].append(point)
 
 def _parse(view: sublime.View, cache: DocumentCache, revision: int, begin: int, end: int) -> RepaintSteps:
-  closing_positions : Dict[str, array]        = dict((quote, array(cache.points.typecode)) for quote in set(QUOTE_MAP.values()))
-  escaped           : bool                    = False
-  filename          : str                     = (view.file_name() or "").lower() if hasattr(view, "file_name") else ""
-  last_point        : int                     = -2
-  line_ends         : List[int]               = []
-  line_index        : int                     = 0
-  line_starts       : List[int]               = [begin]
-  newlines          : array                   = array(cache.points.typecode)
-  paint_text        : str                     = view.substr(sublime.Region(begin, end))
-  paintable         : bool                    = False
-  points_by_depth   : PaintPoints             = [[] for _ in COLORS]
-  powershell        : bool                    = filename.endswith((".ps1", ".ps1xml", ".psd1", ".psm1", ".psrc", ".pssc")) or "powershell" in str(cache.syntax).lower()
-  preprocessor      : List[PreprocessorFrame] = []
-  preprocessor_style: str                     = ""
-  quote             : Optional[str]           = None
-  stack             : DelimiterStack          = []
-  string_delimiters : List[StringDelimiter]   = []
-  string_stack      : List[StringStackEntry]  = []
-  syntax_name       : str                     = str(cache.syntax).replace("\\", "/").rsplit("/", 1)[-1].lower().replace(".sublime-syntax", "")
+  closing_positions : Final[Dict[str, array[int]]]   = dict((quote, array(cast("Literal['I', 'Q']", cache.points.typecode))) for quote in set(QUOTE_MAP.values()))
+  escaped           : bool                           = False
+  filename          : Final[str]                     = (view.file_name() or "").lower() if hasattr(view, "file_name") else ""
+  last_point        : int                            = -2
+  line_ends         : Final[List[int]]               = []
+  line_index        : int                            = 0
+  line_starts       : Final[List[int]]               = [begin]
+  newlines          : Final[array[int]]              = array(cast("Literal['I', 'Q']", cache.points.typecode))
+  paint_text        : Final[str]                     = view.substr(sublime.Region(begin, end))
+  paintable         : bool                           = False
+  points_by_depth   : Final[PaintPoints]             = [[] for _ in COLORS]
+  powershell        : bool                           = filename.endswith((".ps1", ".ps1xml", ".psd1", ".psm1", ".psrc", ".pssc")) or "powershell" in str(cache.syntax).lower()
+  preprocessor      : Final[List[PreprocessorFrame]] = []
+  preprocessor_style: str                            = ""
+  quote             : Optional[str]                  = None
+  stack             : DelimiterStack                 = []
+  string_delimiters : List [StringDelimiter]         = []
+  string_stack      : List [StringStackEntry]        = []
+  syntax_name       : Final[str]                     = str(cache.syntax).replace("\\", "/").rsplit("/", 1)[-1].lower().replace(".sublime-syntax", "")
 
   # ... ->> Parse only the validated prefix; produce regions only in the bounded paint window
   for match in re.finditer("[\r\n]", paint_text):
@@ -411,6 +412,7 @@ def _parse(view: sublime.View, cache: DocumentCache, revision: int, begin: int, 
     if token == "\n" or token == "\r":
       if quote in SINGLE_LINE_QUOTE_MAP:
         _paint_string_pairs(string_delimiters, points_by_depth, begin, end)
+
         quote             = None
         string_delimiters = []
         string_stack      = []
@@ -443,8 +445,7 @@ def _parse(view: sublime.View, cache: DocumentCache, revision: int, begin: int, 
 
           # ...
           if directive in ("if", "ifdef", "ifndef"):
-            # ->> Nested conditionals independently save the delimiter stack on entry
-            preprocessor.append((stack[:], None, False, False))
+            preprocessor.append((stack[:], None, False, False)) # ->> Nested conditionals independently save the delimiter stack on entry
           elif preprocessor:
             base, previous, divergent, has_else = preprocessor[-1]
 
@@ -466,6 +467,7 @@ def _parse(view: sublime.View, cache: DocumentCache, revision: int, begin: int, 
     if quote is not None:
       if token == QUOTE_MAP[quote]:
         _paint_string_pairs(string_delimiters, points_by_depth, begin, end)
+
         quote             = None
         string_delimiters = []
         string_stack      = []
@@ -490,10 +492,10 @@ def _parse(view: sublime.View, cache: DocumentCache, revision: int, begin: int, 
 
     if token in QUOTE_MAP:
       if token in SINGLE_LINE_QUOTE_MAP:
-        closers      : array = closing_positions[QUOTE_MAP[token]]
-        next_pos     : int   = bisect.bisect_right(closers, point)
-        line_position: int   = bisect.bisect_left (newlines, point)
-        line_limit   : int   = newlines[line_position] if line_position < len(newlines) else end
+        closers      : array[int] = closing_positions[QUOTE_MAP[token]]
+        next_pos     : int        = bisect.bisect_right(closers, point)
+        line_position: int        = bisect.bisect_left (newlines, point)
+        line_limit   : int        = newlines[line_position] if line_position < len(newlines) else end
 
         # ...
         if next_pos == len(closers) or closers[next_pos] >= line_limit:
@@ -539,8 +541,8 @@ def _poll_viewports() -> None:
   sublime.set_timeout_async(_poll_viewports, VIEWPORT_POLL_DELAY)
 
 def _prune_inactive() -> None:
-  active : Set[int] = set()
-  buffers: Set[int] = set()
+  active : Final[Set[int]] = set()
+  buffers: Final[Set[int]] = set()
 
   # ... ->> Inactive views are always forgotten, including those never reaching “Ready”
   for window in sublime.windows():
@@ -577,15 +579,15 @@ def _prune_inactive() -> None:
         pass
 
 def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end: int, paint_begin: int, paint_end: int, layout: ViewportLayout) -> RepaintSteps:
-  cache         : Optional[DocumentCache]  = DOCUMENT_CACHE.get(view.id())
-  changes       : Optional[PendingChanges] = PENDING_CHANGES.get(view.id())
-  key_changed   : bool                     = False
-  local         : bool                     = False
+  cache         : Optional[DocumentCache]            = DOCUMENT_CACHE.get(view.id())
+  changes       : Final   [Optional[PendingChanges]] = PENDING_CHANGES.get(view.id())
+  key_changed   : bool                               = False
+  local         : bool                               = False
   location_known: bool
   modified      : bool
   old_paint     : Interval
   old_view      : Optional[ViewportCache]
-  syntax        : Any = view.settings().get("syntax")
+  syntax        : Final   [Any] = view.settings().get("syntax")
 
   # ...
   if cache is None or cache.syntax != syntax:
@@ -611,11 +613,11 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
       local = all(old_view.begin <= begin <= finish <= old_view.end for begin, finish, _ in changes[1])
 
     if local and changes is not None and old_view is not None:
-      lower        : int   = bisect.bisect_left(cache.points, old_view.begin)
-      upper        : int   = bisect.bisect_left(cache.points, old_view.end)
-      mapped_codes : array = array("I")
-      mapped_points: array = array(cache.points.typecode)
-      delta        : int   = sum(len(replacement) - (finish - begin) for begin, finish, replacement in changes[1])
+      lower        : int               = bisect.bisect_left(cache.points, old_view.begin)
+      upper        : int               = bisect.bisect_left(cache.points, old_view.end)
+      mapped_codes : Final[array[int]] = array("I")
+      mapped_points: Final[array[int]] = array(cast("Literal['I', 'Q']", cache.points.typecode))
+      delta        : Final[int]        = sum(len(replacement) - (finish - begin) for begin, finish, replacement in changes[1])
 
       # ... ->> The three-part chain leaves the prefix untouched, rebuilds the viewport child, and only shifts suffix positions when length changes
       for old_point, code in zip(cache.points[lower:upper], cache.codes[lower:upper]):
@@ -635,7 +637,7 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
           mapped_codes .append(code)
 
       if delta:
-        cache.points[upper:] = array(cache.points.typecode, (point + delta for point in cache.points[upper:]))
+        cache.points[upper:] = array(cast("Literal['I', 'Q']", cache.points.typecode), (point + delta for point in cache.points[upper:]))
 
       cache.points[lower:upper] = mapped_points
       cache.codes [lower:upper] = mapped_codes
@@ -643,23 +645,23 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
     else:
       target_end    : int
       updated       : ViewportCache
-      start         : int   = min(begin for begin, _, _ in changes[1]) if location_known and changes is not None else 0
-      previous_start: int   = bisect.bisect_left(cache.points, start)
-      old_points    : array = cache.points[previous_start:]
-      old_codes     : array = cache.codes [previous_start:]
+      start         : Final[int]        = min(begin for begin, _, _ in changes[1]) if location_known and changes is not None else 0
+      previous_start: Final[int]        = bisect.bisect_left(cache.points, start)
+      old_points    : Final[array[int]] = cache.points[previous_start:]
+      old_codes     : Final[array[int]] = cache.codes [previous_start:]
 
       # ... ->> Outside or ambiguous edits require rebuilding from the first edited point
       del cache.points[previous_start:]
       del cache.codes [previous_start:]
       cache.covered = min(start, cache.covered)
 
-      # ... ->> Compare the rebuilt suffix with the previous revision; retain the prefix. A previously explored distant page must never expand the current scan.
+      # ... ->> Compare the rebuilt suffix with the previous revision; retain the prefix. A previously explored distant page must never expand the current scan
       target_end = paint_end
 
       if cache.covered < target_end:
         updated = yield from _encode(view, cache, cache.covered, target_end)
       else:
-        updated = ViewportCache(cache.covered, target_end, revision, cache.points.typecode)
+        updated = ViewportCache(cache.covered, target_end, revision, cast("Literal['I', 'Q']", cache.points.typecode))
 
       if not _is_active_view(view) or view.change_count() != revision:
         return
@@ -669,7 +671,7 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
       cache.covered = max(cache.covered, target_end)
 
       if location_known and changes is not None:
-        mapped: List[PositionCode] = []
+        mapped: Final[List[PositionCode]] = []
 
         # ...
         for old_point, code in zip(old_points, old_codes):
@@ -691,7 +693,7 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
       else:
         key_changed = True
 
-  # ->> Scrolling forward extends only to the current page-after boundary.
+  # ... ->> Scrolling forward extends only to the current page-after boundary
   if cache.covered < paint_end:
     extension: ViewportCache = yield from _encode(view, cache, cache.covered, paint_end)
 
@@ -707,7 +709,7 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
   if cache.viewport is None or modified or cache.viewport.begin != visible_begin or cache.viewport.end != visible_end or cache.viewport.layout != layout:
     lower: int
     upper: int
-    child: ViewportCache = yield from _encode(view, cache, visible_begin, visible_end) # ->> A viewport move or edit recreates the entire small child cache
+    child: Final[ViewportCache] = yield from _encode(view, cache, visible_begin, visible_end) # ->> A viewport move or edit recreates the entire small child cache
 
     # ...
     if not _is_active_view(view) or view.change_count() != revision:
@@ -747,13 +749,12 @@ def _repaint(view: sublime.View, revision: int, visible_begin: int, visible_end:
 
         cache.covered = paint_end
 
-  if cache.viewport is not None:
-    lower: int = bisect.bisect_left(cache.points, cache.viewport.begin)
-    upper: int = bisect.bisect_left(cache.points, cache.viewport.end)
+  lower: int = bisect.bisect_left(cache.points, cache.viewport.begin)
+  upper: int = bisect.bisect_left(cache.points, cache.viewport.end)
 
-    # ...
-    cache.before = (0, lower)
-    cache.after  = (upper, len(cache.points))
+  # ...
+  cache.before = (0, lower)
+  cache.after  = (upper, len(cache.points))
 
   cache.revision = revision
   PENDING_CHANGES.pop(view.id(), None)
@@ -815,13 +816,13 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
 
   change_count  = view.change_count()
   cached        = DOCUMENT_CACHE.get(view.id())
-  extent        = view.viewport_extent()
+  extent        = view.viewport_extent  ()
   position      = view.viewport_position()
-  visible       = view.visible_region()
-  visible_begin = max(0, visible.begin())
-  visible_end   = min(view.size(), visible.end())
-  paint_begin   = max(0, min(visible_begin, view.layout_to_text((position[0], max(0, position[1] - extent[1])))))
-  paint_end     = min(view.size(), max(visible_end, view.layout_to_text((position[0] + extent[0], position[1] + 2 * extent[1]))))
+  visible       = view.visible_region   ()
+  visible_begin = max(visible.begin(), 0)
+  visible_end   = min(visible.end  (), view.size())
+  paint_begin   = max(min(visible_begin, view.layout_to_text((position[0],             max(position[1] - extent[1], 0)))), 0)
+  paint_end     = min(max(visible_end,   view.layout_to_text((position[0] + extent[0], position[1] + 2 * extent[1]))),     view.size())
   layout        = (position, extent)
   revision      = (change_count, visible_begin, visible_end, paint_begin, paint_end, view.settings().get("syntax"), position, extent)
 
@@ -835,7 +836,7 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
     return
 
   if ensure_overlay and int(sublime.version()) >= 3150:
-    color_scheme: object = view.settings().get("color_scheme")
+    color_scheme: Final[object] = view.settings().get("color_scheme")
 
     # ...
     if isinstance(color_scheme, str) and color_scheme:
@@ -848,18 +849,18 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
         pass
       else:
         content           : str
-        directory         : str                      = os.path.join    (sublime.packages_path(), "User", "Color Schemes", PACKAGE_NAME)
-        filename          : str                      = os.path.splitext(color_scheme.replace("\\", "/").rsplit("/", 1)[-1])[0] + ".sublime-color-scheme"
-        nearest_background: Any                      = background
-        path              : str                      = os.path.join(directory, filename)
-        previous_text     : Optional[str]            = None
-        rules             : List    [Dict[str, str]] = []
+        directory         : Final[str]                     = os.path.join    (sublime.packages_path(), "User", "Color Schemes", PACKAGE_NAME)
+        filename          : Final[str]                     = os.path.splitext(color_scheme.replace("\\", "/").rsplit("/", 1)[-1])[0] + ".sublime-color-scheme"
+        nearest_background: Any                            = background
+        path              : Final   [str]                  = os.path.join(directory, filename)
+        previous_text     : Optional[str]                  = None
+        rules             : Final   [List[Dict[str, str]]] = []
 
         # ...
         if isinstance(background, str) and len(background) == 7 and background.startswith("#"):
           try:
-            value: int = int(background[1:], 16)
-            red  : int = (value >> 16) & 0xFF
+            value: Final[int] = int(background[1:], 16)
+            red  : Final[int] = (value >> 16) & 0xFF
             nearest_background = "#" + hex(red + 1 if red < 255 else red - 1)[2:].upper().zfill(2) + background[3:]
           except ValueError:
             nearest_background = "#000001"
@@ -889,14 +890,13 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
 
   if int(sublime.version()) >= 4081 and hasattr(sublime_plugin, "TextChangeListener") and view.buffer_id() not in CHANGE_LISTENERS:
     try:
-      buffer  : Optional[sublime.Buffer]     = view.buffer()
+      buffer  : Final[sublime.Buffer] = view.buffer()
       listener: PolychromeTextChangeListener
 
       # ...
-      if buffer is not None:
-        listener = PolychromeTextChangeListener()
-        listener.attach(buffer)
-        CHANGE_LISTENERS[view.buffer_id()] = listener
+      listener = PolychromeTextChangeListener()
+      listener.attach(buffer)
+      CHANGE_LISTENERS[view.buffer_id()] = listener
     except Exception:
       pass
 
@@ -912,7 +912,7 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
   _set_status(view, "Queued", 1)
 
   def step() -> None:
-    if view is None or REPAINT_JOBS.get(view.id()) != revision + (repaint,):
+    if REPAINT_JOBS.get(view.id()) != revision + (repaint,):
       return
 
     if not _is_active_view(view) or view.change_count() != change_count:
@@ -920,7 +920,7 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
       return
 
     try:
-      wait: int = next(repaint)
+      wait: Final[int] = next(repaint)
     except StopIteration:
       incomplete: Optional[DocumentCache]
 
@@ -939,10 +939,10 @@ def _schedule_repaint(view: Optional[sublime.View], delay: int = REPAINT_DELAY, 
   sublime.set_timeout_async(step, delay)
 
 def _set_status(view: sublime.View, action: str, progress: int, processed: Optional[int] = None, total: Optional[int] = None) -> None:
-  cache    : Optional[DocumentCache] = DOCUMENT_CACHE.get(view.id())
-  formatted: List    [str]           = []
+  cache    : Final[Optional[DocumentCache]] = DOCUMENT_CACHE.get(view.id())
+  formatted: Final[List    [str]]           = []
   status   : str
-  units    : Tuple[str, ...] = ("bytes", "KB", "MB", "GB", "TB")
+  units    : Final[Tuple[str, ...]] = ("bytes", "KB", "MB", "GB", "TB")
 
   # ... ->> Progress sizes describe the three-page paint window, never the whole file. The total is measured in UTF-8 bytes without reading beyond that window
   if total is None:
@@ -974,8 +974,8 @@ def _set_status(view: sublime.View, action: str, progress: int, processed: Optio
 def plugin_loaded() -> None:
   global VIEWPORT_POLLING
 
-  path   : str           = os.path.join(sublime.packages_path(), "User", "Polychrome.sublime-commands")
-  content: str           = json.dumps([{"caption": "Polychrome: Repaint", "command": "polychrome_repaint"}], indent=2, sort_keys=True) + "\n"
+  path   : Final   [str] = os.path.join(sublime.packages_path(), "User", "Polychrome.sublime-commands")
+  content: Final   [str] = json.dumps([{"caption": "Polychrome: Repaint", "command": "polychrome_repaint"}], indent=2, sort_keys=True) + "\n"
   current: Optional[str] = None
 
   # ... ->> Generate rather than bundle the Command Palette entry

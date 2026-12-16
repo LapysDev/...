@@ -1,36 +1,47 @@
 # %AppData%/Sublime Text/Packages/Polytrail/polytrail.py
-# Edit/ Selection Sampling → Bounded Trails → Foreground Resolution → Colour Cycling/ Opacity Stepping → Painting → Expiry
+# Edits/ Selections → Trails → Delimiter Indexing/ Foreground Resolution → Nesting Colours/ Opacity Stepping → Painting → Expiry
 from __future__ import annotations
-from typing     import Callable, Dict, List, Mapping, Optional, Set, Tuple
+from array      import array
+from typing     import Callable, Dict, Final, List, Mapping, Optional, Set, Tuple
 
-import bisect, io, json, math, os, time
-import sublime, sublime_plugin
+import bisect, io, json, math, os, re, time
+import sublime, sublime_plugin # pyright: ignore[reportMissingModuleSource]
 
 # ...
-CARET_ANIMATION_TIMING: Callable[[float], float]          = lambda progress: (1.0 - progress) ** 2.0
-CARET_CHARACTER_LIMIT : int                               = 4096                                                                                     # ->> Total active trail cells per view (empty regions count as one)
-CARET_COLORS          : Tuple[str, ...]                   = ("#FF6060", "#FF9F3F", "#FFCF60", "#60CF60", "#60FFFF", "#6090FF", "#C060FF", "#FF60C0") # --> ("#006FCF", )
-CARET_DURATION        : float                             = 0.5                                                                                      # ->> Seconds
-CARET_MAXIMUM         : int                               = 3
-CARET_OPACITY         : float                             = 0.35
-CARET_OPACITY_STEPS   : int                               = 48
-CARET_RUNNING         : bool                              = False
-FRAMES_PER_SECOND     : int                               = 120
-FRAME_DELAY           : int                               = max(round(1000 / max(FRAMES_PER_SECOND, 1)), 1)
-PACKAGE_VERSION       : str                               = "0.2.0"
-PALETTE_DELAY         : int                               = 150 # ->> Milliseconds for Sublime to reload a newly written scheme
-PALETTES              : Dict[str, Palette]                = {}
-REGION_FLAGS          : sublime.RegionFlags               = sublime.DRAW_EMPTY | sublime.DRAW_NO_OUTLINE | getattr(sublime, "HIDE_ON_MINIMAP", 0)
-REGION_KEYS           : Tuple[Tuple[str, ...], ...]       = tuple(tuple("polytrail.opacity." + str(level) + ".color." + str(index) for index in range(len(CARET_COLORS))) for level in range(1, CARET_OPACITY_STEPS + 1))
-VIEWS                 : Dict [int,             ViewState] = {}
+CARET_ANIMATION_TIMING   : Final[Callable[[float], float]]         = lambda progress: (1.0 - progress) ** 2.0
+CARET_CHARACTER_LIMIT    : Final[int]                              = 4096                                                                                            # ->> Total active trail cells per view (empty regions count as one)
+CARET_COLORS             : Final[Tuple[str, ...]]                  = tuple(["#6090FF", "#C060FF", "#FF60C0", "#FF6060", "#FF9F3F", "#FFCF60", "#60CF60", "#60FFFF"]) # --> ("#006FCF", )
+CARET_CYCLE_PER_CHARACTER: Final[bool]                             = bool(False)                                                                                     # ->> Cycle by character distance from the caret or use delimiters and cycle symbols
+CARET_DURATION           : Final[float]                            = 0.5                                                                                             # ->> Seconds
+CARET_MAXIMUM            : Final[int]                              = 3
+CARET_OPACITY            : Final[float]                            = 0.35
+CARET_OPACITY_STEPS      : Final[int]                              = 48
+CARET_RUNNING            : bool                                    = False
+DELIMITERS               : Final[Tuple    [Tuple[str, str], ...]]  = (("(", ")"), ("[", "]"), ("{", "}"), ("᚛", "᚜"), ("‹", "›"), ("«", "»"), ("❨", "❩"), ("❪", "❫"), ("❬", "❭"), ("❮", "❯"), ("❰", "❱"), ("❲", "❳"), ("❴", "❵"), ("⟅", "⟆"), ("⟦", "⟧"), ("⟨", "⟩"), ("⟪", "⟫"), ("⟬", "⟭"), ("⟮", "⟯"), ("⦃", "⦄"), ("⦅", "⦆"), ("⦗", "⦘"), ("⧘", "⧙"), ("⧚", "⧛"), ("⸨", "⸩"), ("〈", "〉"), ("《", "》"), ("「", "」"), ("『", "』"), ("【", "】"), ("〔", "〕"), ("〖", "〗"), ("〘", "〙"), ("〚", "〛"), ("﴾", "﴿"), ("﹙", "﹚"), ("﹛", "﹜"), ("﹝", "﹞"), ("（", "）"), ("［", "］"), ("｛", "｝"), ("｟", "｠"), ("｢", "｣"))
+DELIMITER_CYCLES         : Final[frozenset[str]]                   = frozenset(("←", "↞", "↤", "⇇", "⇐", "⇠", "⇤", "⇦", "≤", "≪", "≮", "≰", "≲", "≴", "≺", "≼", "≾", "⊀", "⊂", "⊄", "⊆", "⊈", "⋘", "⋜", "◁", "◂", "◃", "⟵", "⤌", "⤎", "⬅", "⬱", "⬷", "⬸", "🡐", "<-", "<-|", "<==", "<=|", "→", "↠", "↦", "⇉", "⇒", "⇢", "⇥", "⇨", "⇶", "≥", "≫", "≯", "≱", "≳", "≵", "≻", "≽", "≿", "⊁", "⊃", "⊅", "⊇", "⊉", "⋙", "⋝", "▷", "▸", "▹", "⟶", "⤍", "⤏", "⤐", "⤑", "⮕", "🡒", "->", "-|>", "==>", "=>", "|->", "|=>", "⇄", "⇆", "≶", "≷", "≸", "≹", "⋚", "⋛"))
+DELIMITER_IGNORED        : Final[frozenset[str]]                   = frozenset(("<<", "<<<", "<<=", "<=", "<<-", "<--", ">>", ">>=", ">>>", ">>>=", "->>", "-->", ">=", "!=", "!==", "!~", "&&", "&&=", "/=", "::", ":=", "<-->", "<->", "<==>", "<=>", "<>", "==", "===", "=~", "?.", "??", "??=", "||", "||=", "~=")) # ->> Consume non-directional operators without cycling
+DELIMITER_CYCLE_MAXIMUM  : Final[int]                              = max(map(len, DELIMITER_CYCLES | DELIMITER_IGNORED), default=1)
+DELIMITER_OPENINGS       : Final[Mapping   [str, str]]             = dict(DELIMITERS)
+DELIMITER_PATTERN        : Final[re.Pattern[str]]                  = re.compile("|".join([re.escape(symbol) for symbol in sorted((symbol for symbol in DELIMITER_CYCLES | DELIMITER_IGNORED if 1 < len(symbol)), key=lambda symbol: (-len(symbol), symbol))] + ["[" + re.escape("".join(opening + closing for opening, closing in DELIMITERS) + "".join(sorted(symbol for symbol in DELIMITER_CYCLES if 1 == len(symbol)))) + "]"]))
+FRAMES_PER_SECOND        : Final[int]                              = 120
+FRAME_DELAY              : Final[int]                              = max(round(1000 / max(FRAMES_PER_SECOND, 1)), 1)
+PACKAGE_VERSION          : Final[str]                              = "0.3.1"
+PALETTE_DELAY            : Final[int]                              = 150 # ->> Milliseconds for Sublime to reload a newly written scheme
+PALETTES                 : Final[Dict[str, Palette]]               = {}
+REGION_FLAGS             : Final[sublime.RegionFlags]              = sublime.DRAW_EMPTY | sublime.DRAW_NO_OUTLINE | getattr(sublime, "HIDE_ON_MINIMAP", 0)
+REGION_KEYS              : Final[Tuple[Tuple[str, ...], ...]]      = tuple(tuple("polytrail.opacity." + str(level) + ".color." + str(index) for index in range(len(CARET_COLORS))) for level in range(1, CARET_OPACITY_STEPS + 1))
+SEGMENT_CHUNK_SIZE       : Final[int]                              = 16384 # ->> Document characters per indexing step
+SEGMENT_STEP_DELAY       : Final[int]                              = 1     # ->> Milliseconds between indexing steps
+VIEWS                    : Final[Dict[int, ViewState]]             = {}
 
 # Class
 ColoredInterval = Tuple[int,      int, int]
+DelimiterFrame  = Tuple[str,      int, Optional["DelimiterFrame"]] # ->> Expected closer, previous colour, parent frame
 Interval        = Tuple[int,      int]
 PaintBucket     = Tuple[int,      int, str]
 ScopedInterval  = Tuple[int,      int, str]
 Selection       = Tuple[Interval, ...]
-Trail           = Tuple[int,      int, float, Optional[int]] # ->> Colour origin; None follows the nearest current caret
+Trail           = Tuple[int,      int, float, Optional[int]] # ->> Colour Origin; `None` follows the nearest current caret
 
 class Palette:
   def __init__(self) -> None:
@@ -58,7 +69,7 @@ class PolytrailEventListener(sublime_plugin.EventListener):
   def on_post_text_command(self, view: sublime.View, command_name: str, args: Optional[Mapping[str, object]]) -> None:
     state: Optional[ViewState]
 
-    # ... ->> Sublime supplies these arguments; sample jumps after the command has moved the carets
+    # ... ->> Sublime supplies these arguments; Sample jumps after the command has moved the carets
     del args, command_name
     state = VIEWS.get(view.id())
 
@@ -88,24 +99,29 @@ class PolytrailEventListener(sublime_plugin.EventListener):
 
 class ViewState:
   def __init__(self, view: sublime.View, scheme: str, filename: str) -> None:
-    self.deleting:         bool                                              = False
-    self.filename:         str                                               = filename
-    self.foregrounds:      Dict[str, str]                                    = {}
-    self.jumping:          bool                                              = False
-    self.painted:          Dict[PaintBucket, Optional[Tuple[Interval, ...]]] = {}
-    self.palette_verified: Set [Tuple[int, str]]                             = set()
-    self.palette_version:  int                                               = -1
-    self.pending:          bool                                              = False
-    self.revision:         int                                               = view.change_count()
-    self.scheme:           str                                               = scheme
-    self.selection:        Optional[Selection]                               = _selection(view)
-    self.size:             int                                               = view.size()
-    self.ticking:          bool                                              = False
-    self.token_bounds:     Optional[Tuple[int, int, int, object]]            = None
-    self.token_ends:       List[int]                                         = []
-    self.tokens:           List[ScopedInterval]                              = []
-    self.trails:           List[Trail]                                       = [] # ->> Equal endpoints represent empty regions
-    self.view:             sublime.View                                      = view
+    self.deleting:            bool                                              = False
+    self.filename:            str                                               = filename
+    self.foregrounds:         Dict[str, str]                                    = {}
+    self.jumping:             bool                                              = False
+    self.painted:             Dict[PaintBucket, Optional[Tuple[Interval, ...]]] = {}
+    self.palette_verified:    Set [Tuple[int, str]]                             = set()
+    self.palette_version:     int                                               = -1
+    self.pending:             bool                                              = False
+    self.revision:            int                                               = view.change_count()
+    self.scheme:              str                                               = scheme
+    self.segment_checkpoints: List [Tuple[int, Optional[DelimiterFrame], int]]  = [(0, None, 0)] # ->> Colour, immutable delimiter stack and match end before each chunk
+    self.segment_colors:      array[int]                                        = array("I", [0])
+    self.segment_covered:     int                                               = 0
+    self.segment_revision:    int                                               = -1
+    self.segment_starts:      array[int]                                        = array("Q", [0])
+    self.selection:           Optional[Selection]                               = _selection(view)
+    self.size:                int                                               = view.size()
+    self.ticking:             bool                                              = False
+    self.token_bounds:        Optional[Tuple[int, int, int, object]]            = None
+    self.token_ends:          List    [int]                                     = []
+    self.tokens:              List    [ScopedInterval]                          = []
+    self.trails:              List    [Trail]                                   = [] # ->> Equal endpoints represent empty regions
+    self.view:                sublime.View                                      = view
 
 # ...
 def _add(state: ViewState, begin: int, end: int, now: float, origin: Optional[int] = None) -> None:
@@ -149,6 +165,7 @@ def _clear(state: ViewState) -> None:
 def _discard(view: sublime.View) -> None:
   state: Optional[ViewState] = VIEWS.pop(view.id(), None)
 
+  # ...
   if state is not None:
     _clear(state)
 
@@ -170,12 +187,12 @@ def _eligible(view: sublime.View) -> bool:
   return active is not None and active.id() == view.id()
 
 def _foreground(state: ViewState, scope: str) -> str:
-  color: object
+  color: Optional[str]
 
-  # ... ->> Resolve colours through Sublime rather than assuming a scheme's global foreground
+  # ... ->> Resolve colours through Sublime rather than assuming a scheme’s global foreground
   if scope not in state.foregrounds:
     color                    = state.view.style_for_scope(scope).get("foreground")
-    state.foregrounds[scope] = color.upper() if isinstance(color, str) and len(color) == 7 and color.startswith("#") else ""
+    state.foregrounds[scope] = color.upper() if color and len(color) == 7 and color.startswith("#") else ""
 
   return state.foregrounds[scope]
 
@@ -246,7 +263,7 @@ def _palette(state: ViewState, colors: Set[str]) -> Optional[Palette]:
     else:
       palette.ready = time.monotonic()
 
-    palette.colors = colors
+    palette.colors   = colors
     palette.version += 1
   except (IOError, OSError, UnicodeError):
     return None # ->> No fallback colour (or diagnostics) when the palette cannot be written
@@ -260,7 +277,6 @@ def _point(state: ViewState, point: int, now: float, origin: Optional[int] = Non
 def _queue(view: sublime.View) -> None:
   state: Optional[ViewState] = _state(view)
 
-  # ...
   def sample() -> None:
     if VIEWS.get(view.id()) is state and state is not None:
       state.pending = False
@@ -274,12 +290,13 @@ def _queue(view: sublime.View) -> None:
   sublime.set_timeout(sample, 0)
 
 def _sample(view: sublime.View) -> None:
-  current : Optional[Selection]
-  now     : float
-  previous: Optional[Selection]
-  revision: int
-  size    : int
-  state   : Optional[ViewState] = _state(view)
+  changed_at: int = 0
+  current   : Optional[Selection]
+  now       : float
+  previous  : Optional[Selection]
+  revision  : int
+  size      : int
+  state     : Optional[ViewState] = _state(view)
 
   # ...
   if state is None:
@@ -323,6 +340,8 @@ def _sample(view: sublime.View) -> None:
             removed += end - begin
 
       if valid and removed == -delta:
+        changed_at = deletions[0][0]
+
         # ... ->> Retain only surviving portions of older trails and translate them into the edited buffer
         for begin, end, birth, origin in state.trails:
           shift: int
@@ -331,6 +350,7 @@ def _sample(view: sublime.View) -> None:
             if not any(left <= begin < right for left, right in deletions):
               shift = sum(right - left for left, right in deletions if right <= begin)
               trails.append((begin - shift, end - shift, birth, None if origin is None else origin - shift))
+
             continue
 
           for left, right in _subtract(begin, end, deletions):
@@ -367,6 +387,8 @@ def _sample(view: sublime.View) -> None:
         trails: List [Trail]    = []
 
         # ...
+        changed_at = points[0]
+
         for begin, end, birth, origin in state.trails:
           cuts : Tuple[int, ...]
           shift: int
@@ -403,6 +425,7 @@ def _sample(view: sublime.View) -> None:
 
       # ... ->> Share the event budget between the remaining carets, carrying unused capacity forward
       limit = remaining // (len(previous) - index)
+
       if limit == 0:
         continue
 
@@ -447,6 +470,9 @@ def _sample(view: sublime.View) -> None:
         _point(state, caret, now, caret if anchor != caret else None)
         remaining -= 1
 
+  if revision != state.revision:
+    _segments(state, changed_at if revision == state.revision + 1 else 0)
+
   state.revision  = revision
   state.selection = current
   state.size      = size
@@ -454,6 +480,108 @@ def _sample(view: sublime.View) -> None:
   if state.trails and not state.ticking:
     state.ticking = True
     _tick(state)
+
+def _segments(state: ViewState, changed_at: int = 0) -> None:
+  checkpoint: int
+  color     : int
+  frame     : Optional[DelimiterFrame]
+  lower     : int
+  resume    : int
+  revision  : int = state.view.change_count()
+  size      : int = state.view.size        ()
+  start     : int
+  view      : sublime.View = state.view
+
+  # ... ->> Selection movement and animation frames never invalidate the delimiter index
+  if revision == state.segment_revision:
+    return
+
+  if CARET_CYCLE_PER_CHARACTER:
+    state.segment_covered  = size
+    state.segment_revision = revision
+    return
+
+  # ... ->> Rewind by the maximum symbol overlap so edits cannot invalidate a retained match
+  checkpoint           = min(max(0, changed_at - DELIMITER_CYCLE_MAXIMUM + 1) // SEGMENT_CHUNK_SIZE, len(state.segment_checkpoints) - 1) if state.segment_revision == state.revision else 0
+  start                = checkpoint * SEGMENT_CHUNK_SIZE
+  color, frame, resume = state.segment_checkpoints[checkpoint]
+  lower                = bisect.bisect_left(state.segment_starts, start)
+
+  del state.segment_colors     [lower:]
+  del state.segment_checkpoints[checkpoint + 1:]
+  del state.segment_starts     [lower:]
+
+  state.segment_covered  = start
+  state.segment_revision = revision
+
+  if not state.segment_starts or state.segment_colors[-1] != color:
+    state.segment_starts.append(start)
+    state.segment_colors.append(color)
+
+  if len(CARET_COLORS) == 1:
+    state.segment_covered = size
+    return
+
+  def step() -> None:
+    nonlocal color, frame, resume
+
+    begin: int
+    end  : int
+    text : str
+
+    # ... ->> Cancel obsolete jobs before touching the current revision’s arrays
+    if VIEWS.get(view.id()) is not state or not _eligible(view) or state.segment_revision != revision or view.change_count() != revision:
+      return
+
+    begin = state.segment_covered
+    end   = min(begin + SEGMENT_CHUNK_SIZE, size)
+    text  = view.substr(sublime.Region(begin, min(end + DELIMITER_CYCLE_MAXIMUM - 1, size)))
+
+    # ... ->> Look ahead for complete symbols; skip any match already consumed by the preceding chunk
+    for match in DELIMITER_PATTERN.finditer(text, max(0, resume - begin)):
+      character: str = match.group(0)
+      point    : int = begin + match.start()
+
+      if end <= point:
+        break
+
+      resume = begin + match.end()
+
+      # ... ->> Ignore complete excluded operators rather than cycling on their directional substrings
+      if character in DELIMITER_IGNORED:
+        continue
+
+      # ... ->> Openers retain the outer colour; cycle symbols advance without adding a frame
+      if character in DELIMITER_OPENINGS:
+        frame = (DELIMITER_OPENINGS[character], color, frame)
+        color = (color + 1) % len(CARET_COLORS)
+        point += 1
+      elif character in DELIMITER_CYCLES:
+        color = (color + 1) % len(CARET_COLORS)
+      elif frame is not None and character == frame[0]:
+        _, color, frame = frame # ->> Matching closers restore the saved colour at the closing character itself
+      else:
+        continue # ->> Unmatched or mismatched closers do not alter the colour or stack
+
+      # ... ->> Adjacent closing/ opening delimiters can share a boundary; omit empty and identical runs
+      if state.segment_starts[-1] == point:
+        state.segment_colors[-1] = color
+        if 1 < len(state.segment_starts) and state.segment_colors[-2] == color:
+          state.segment_colors.pop()
+          state.segment_starts.pop()
+      elif state.segment_colors[-1] != color:
+        state.segment_starts.append(point)
+        state.segment_colors.append(color)
+
+    state.segment_covered = end
+
+    if 0 == end % SEGMENT_CHUNK_SIZE and begin < end:
+      state.segment_checkpoints.append((color, frame, resume))
+
+    if end < size:
+      sublime.set_timeout(step, SEGMENT_STEP_DELAY)
+
+  step()
 
 def _selection(view: sublime.View) -> Optional[Selection]:
   selection: sublime.Selection = view.sel()
@@ -495,6 +623,7 @@ def _state(view: sublime.View) -> Optional[ViewState]:
       return None
 
     VIEWS[view.id()] = state
+    _segments(state)
 
   return state
 
@@ -569,7 +698,7 @@ def _tick(state: ViewState) -> None:
   for begin, end, birth, origin in state.trails:
     level   : int
     progress: float = max(0.0, (now - birth) / CARET_DURATION)
-    root    : int
+    root    : int   = 0
 
     # ...
     if 1.0 <= progress:
@@ -581,19 +710,20 @@ def _tick(state: ViewState) -> None:
     if 0 == level:
       continue
 
-    # ... ->> Point trails follow the nearest current caret; selection and jump trails retain their original colour origin
-    if origin is None:
-      root  = min(carets, key=lambda caret: (abs(caret - begin), caret), default=begin)
-      root += (begin > root) - (begin < root)
-    else:
-      root = origin
+    # ... ->> In character mode point trails follow the nearest caret; selection/ jump trails retain their origin
+    if CARET_CYCLE_PER_CHARACTER and 1 < len(CARET_COLORS):
+      if origin is None:
+        root  = min(carets, key=lambda caret: (abs(caret - begin), caret), default=begin)
+        root += (begin > root) - (begin < root)
+      else:
+        root = origin
 
     if begin == end:
-      if visible.begin() <= begin <= visible.end() and begin not in carets and not any(left <= begin < right for left, right in masks):
+      if visible.begin() <= begin <= visible.end() and begin not in carets and not any(left <= begin < right for left, right in masks) and (begin < state.segment_covered or begin == state.segment_covered == state.size):
         buckets.setdefault(level, []).append((begin, end, root))
     else:
       left:  int = max(begin, visible.begin())
-      right: int = min(end, visible.end())
+      right: int = min(end, visible.end(), state.segment_covered)
 
       if left < right:
         buckets.setdefault(level, []).extend((start, stop, root) for start, stop in _subtract(left, right, masks))
@@ -606,15 +736,18 @@ def _tick(state: ViewState) -> None:
 
     for level, colored_intervals in buckets.items():
       for begin, end, root in colored_intervals:
+        segment: int = 0 if CARET_CYCLE_PER_CHARACTER else bisect.bisect_right(state.segment_starts, begin) - 1
+
         if begin == end:
-          painted.setdefault((level, abs(begin - root) % len(CARET_COLORS), ""), []).append((begin, end))
+          painted.setdefault((level, abs(begin - root) % len(CARET_COLORS) if CARET_CYCLE_PER_CHARACTER else state.segment_colors[segment], ""), []).append((begin, end))
           continue
 
-        # ... ->> Clip to syntax-token boundaries
+        # ... ->> Preserve syntax foregrounds in either colour-cycling mode
         for index in range(bisect.bisect_right(state.token_ends, begin), len(state.tokens)):
           foreground: str
           left      : int
           right     : int
+          stop      : int
 
           # ...
           left, right, foreground = state.tokens[index]
@@ -625,12 +758,23 @@ def _tick(state: ViewState) -> None:
           left, right = max(begin, left), min(end, right)
 
           if left < right and foreground:
-            # ... ->> Preserve whole token runs for a single colour; otherwise cycle by character distance from the caret
             if len(CARET_COLORS) == 1:
               painted.setdefault((level, 0, foreground), []).append((left, right))
-            else:
+              continue
+
+            if CARET_CYCLE_PER_CHARACTER:
               for point in range(left, right):
                 painted.setdefault((level, abs(point - root) % len(CARET_COLORS), foreground), []).append((point, point + 1))
+
+              continue
+
+            while left < right:
+              while segment + 1 < len(state.segment_starts) and state.segment_starts[segment + 1] <= left:
+                segment += 1
+
+              stop = min(right, state.segment_starts[segment + 1]) if segment + 1 < len(state.segment_starts) else right
+              painted.setdefault((level, state.segment_colors[segment], foreground), []).append((left, stop))
+              left = stop
 
     colors  = {foreground for _, _, foreground in painted if foreground}
     palette = _palette(state, colors)
