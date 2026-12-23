@@ -1,7 +1,7 @@
 #include <cassert>  // --> assert(…)
 #include <climits>  // --> CHAR_BIT
 #include <cstddef>  // --> NULL; ::std::size_t
-#include <cstring>  // --> ::std::memcmp(…), ::std::memcpy(…), ::std::memset(…)
+#include <cstring>  // --> ::std::memcmp(…), ::std::memcpy(…), ::std::memmove(…), ::std::memset(…)
 #include <iso646.h> // --> and, not, or
 #include <stdint.h> // --> ::uint_least16_t, ::uint_least32_t
 
@@ -997,10 +997,10 @@ extern "C" ::std::size_t unicode(unsigned char const character[], enum format::e
   }
 
   if (CATEGORY_ASCII == category or CATEGORY_DOUBLE_94 == category) {
-    struct unicode::multibyte const *entries       = NULL;
-    ::std::size_t                    entriesLength = 0u;
-    ::uint_least32_t                 extraScalar   = 0u;
-    ::uint_least32_t                 scalar        = 0xFFFFFFFFu;
+    struct unicode::multibyte const *entries          = NULL;
+    ::std::size_t                    entriesLength    = 0u;
+    ::uint_least32_t                 pendingScalars[] = {0x000000u};
+    ::uint_least32_t                 scalar           = 0xFFFFFFFFu;
 
     // ...
     if (format::US_ASCII == encoding or (character[0] < 0x80u and width == 1u))
@@ -1027,7 +1027,6 @@ extern "C" ::std::size_t unicode(unsigned char const character[], enum format::e
       default:;
     }
 
-    // CONTINUE (Lapys)
     if (format::GB18030 == encoding and width == 4u) {
       ::std::size_t          beginIndex    = 0u;
       ::std::size_t          endIndex      = sizeof unicode::gb18030::GB18030 / sizeof(struct unicode::gb18030);
@@ -1051,97 +1050,115 @@ extern "C" ::std::size_t unicode(unsigned char const character[], enum format::e
     }
 
     else if (NULL != entries) {
-      ::uint_least32_t key   = 0u;
-      ::std::size_t    beginIndex = 0u;
-      ::std::size_t    endIndex = entriesLength;
+      ::std::size_t    beginIndex  = 0u;
+      ::std::size_t    endIndex    = entriesLength;
+      ::uint_least32_t sequenceKey = 0u;
 
-      if (format::GB_2312_80 == encoding or format::JIS_C6226_1983 == encoding or format::JIS_X0212_1990 == encoding or format::KS_C_5601_1987 == encoding) {
-        if (format::JIS_X0212_1990 == encoding) key = 0x8Fu;
+      // ...
+      switch (encoding) {
+        case format::GB_2312_80: case format::JIS_C6226_1983: case format::JIS_X0212_1990: case format::KS_C_5601_1987: {
+          if (format::JIS_X0212_1990 == encoding)
+          sequenceKey = 0x8Fu;
 
-        for (::std::size_t index = 0u; index < width; ++index)
-        key = (key << 8u) | (character[index] + 0x80u);
-      } else for (::std::size_t index = 0u; index < width; ++index)
-      key = (key << 8u) | character[index];
+          for (::std::size_t index = 0u; index != width; ++index)
+          sequenceKey = (sequenceKey << 8u) | (character[index] + 0x80u);
+        } break;
+
+        default: {
+          for (::std::size_t index = 0u; index != width; ++index)
+          sequenceKey = (sequenceKey << 8u) | character[index];
+        }
+      }
 
       while (beginIndex < endIndex) {
         ::std::size_t const midpointIndex = beginIndex + (endIndex - beginIndex) / 2u;
 
-        if (entries[midpointIndex].sequence < key) beginIndex = midpointIndex + 1u;
-        else endIndex = midpointIndex;
+        if (entries[midpointIndex].sequence < sequenceKey) beginIndex = midpointIndex + 1u;
+        else                                               endIndex   = midpointIndex;
       }
 
-      if (beginIndex != entriesLength and entries[beginIndex].sequence == key) {
+      if (beginIndex != entriesLength and entries[beginIndex].sequence == sequenceKey) {
         scalar = entries[beginIndex].scalar;
 
         if (format::BIG5_HKSCS == encoding) {
-          // ->> 0x8862 and 0x8864 yield U+00CA followed by U+0304 (combining macron) or U+030C (combining caron)
-          // ->> 0x88A3 and 0x88A5 yield U+00EA followed by the same respective combining marks
-          if (0x00008862u == key) extraScalar = 0x000304u;
-          if (0x00008864u == key) extraScalar = 0x00030Cu;
-          if (0x000088A3u == key) extraScalar = 0x000304u;
-          if (0x000088A5u == key) extraScalar = 0x00030Cu;
+          // ->> Yields U+00CA followed by U+0304 (combining macron) or U+030C (combining caron)
+          if (0x00008862u == sequenceKey) pendingScalars[0] = 0x000304u;
+          if (0x00008864u == sequenceKey) pendingScalars[0] = 0x00030Cu;
+
+          // ... ->> Yields U+00EA followed by the same respective combining marks
+          if (0x000088A3u == sequenceKey) pendingScalars[0] = 0x000304u;
+          if (0x000088A5u == sequenceKey) pendingScalars[0] = 0x00030Cu;
         }
       }
     }
 
-    if (0xFFFFFFFFu == scalar) {
-      state.offset         = position;
+    // ...
+    if (scalar == 0xFFFFFFFFu) {
       state.characterCount = 0u;
       state.invalidCount   = width;
+      state.offset         = position;
+
       return state::MALFORMED;
     }
 
-    if (0u != extraScalar) {
+    if (0x000000u != pendingScalars[0]) {
       if (NULL == unicodeState) {
-        state.offset         = position;
         state.characterCount = 0u;
+        state.offset         = position;
+
         return state::UNSUPPORTED;
       }
 
-      state.scalars.pending[0] = extraScalar;
       state.scalars.count      = 1u;
+      state.scalars.pending[0] = pendingScalars[0];
     }
 
     return scalar;
   }
 
   switch (strategy) {
-    case STRATEGY_FORMAT_UCS_2:
-    case STRATEGY_FORMAT_UTF_16:
-    case STRATEGY_FORMAT_UTF_16BE:
-    case STRATEGY_FORMAT_UTF_16LE: {
-      bool const little = ENDIAN_BIG != state.endianness;
-      ::uint_least16_t const first = little ? static_cast<unsigned>(character[0]) | (static_cast<unsigned>(character[1]) << 8) :
-        (static_cast<unsigned>(character[0]) << 8) | character[1];
-      ::uint_least16_t second = 0u;
-      if (width == 2u) return first;
-      second = little ? static_cast<unsigned>(character[2]) | (static_cast<unsigned>(character[3]) << 8) :
-        (static_cast<unsigned>(character[2]) << 8) | character[3];
-      // ->> UTF-16's two code units are retained for study, not for UTF-7's buffering
+    case STRATEGY_FORMAT_CESU_8: case STRATEGY_FORMAT_UTF_8: {
+      union {
+        ::uint_least16_t         scalar; // ->> UTF-8 decoded three-byte scalars
+        union state::utf16_state units;  // ->> CESU-8 decoded surrogates
+      };
+
+      // ...
+      if (width == 1u) return character[0];
+      if (width == 2u) return ((character[0] & 0x1Fu) << 6u) | ((character[1] & 0x3Fu) << 0u);
+
+      scalar = ((character[0] & 0x0Fu) << 12u) | ((character[1] & 0x3Fu) << 6u) | ((character[2] & 0x3Fu) << 0u);
+
+      if (width == 3u) return scalar;
+      if (width == 4u) return ((static_cast< ::uint_least32_t>(character[0] & 0x07u)) << 18u) | ((static_cast< ::uint_least32_t>(character[1] & 0x3Fu)) << 12u) | ((static_cast< ::uint_least32_t>(character[2] & 0x3Fu)) << 6u) | ((static_cast< ::uint_least32_t>(character[3] & 0x3Fu)) << 0u);
+
+      units.surrogate.high = scalar; // ->> C++17+ standard
+      units.surrogate.low  = ((character[3] & 0x0Fu) << 12u) | ((character[4] & 0x3Fu) << 6u) | ((character[5] & 0x3Fu) << 0u);
+
+      return ((static_cast< ::uint_least32_t>(units.surrogate.high) - 0xD800u) << 10u) + ((static_cast< ::uint_least32_t>(units.surrogate.low) - 0xDC00u) << 0u) + 0x10000u;
+    } break;
+
+    case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: {
+      ::uint_least16_t const first  = ENDIAN_BIG == state.endianness ? (static_cast<unsigned>(character[0]) << 8u) | character[1] : static_cast<unsigned>(character[0]) | (static_cast<unsigned>(character[1]) << 8u);
+      ::uint_least16_t       second = 0u; // decoded code units
+
+      // ...
+      // CONTINUE (Lapys)
+      if (width == 2u)
+      return first;
+
+      second                     = ENDIAN_BIG == state.endianness ? (static_cast<unsigned>(character[2]) << 8) | character[3] : static_cast<unsigned>(character[2]) | (static_cast<unsigned>(character[3]) << 8);
       state.utf16.surrogate.high = static_cast< ::uint_least16_t>(first);
       state.utf16.surrogate.low  = static_cast< ::uint_least16_t>(second);
-      return 0x10000u + ((static_cast< ::uint_least32_t>(first) - 0xD800u) << 10u) + (second - 0xDC00u);
-    }
-    case STRATEGY_FORMAT_UCS_4:
-    case STRATEGY_FORMAT_UTF_32:
-    case STRATEGY_FORMAT_UTF_32BE:
-    case STRATEGY_FORMAT_UTF_32LE:
+
+      return ((static_cast< ::uint_least32_t>(first) - 0xD800u) << 10u) + ((static_cast< ::uint_least32_t>(second) - 0xDC00u) << 0u) + 0x10000u;
+    } break;
+
+    case STRATEGY_FORMAT_UCS_4: case STRATEGY_FORMAT_UTF_32: case STRATEGY_FORMAT_UTF_32BE: case STRATEGY_FORMAT_UTF_32LE:
       return ENDIAN_BIG == state.endianness ?
         (static_cast< ::uint_least32_t>(character[0]) << 24u) | (static_cast< ::uint_least32_t>(character[1]) << 16u) | (static_cast< ::uint_least32_t>(character[2]) << 8u) | character[3] :
         static_cast< ::uint_least32_t>(character[0]) | (static_cast< ::uint_least32_t>(character[1]) << 8u) | (static_cast< ::uint_least32_t>(character[2]) << 16u) | (static_cast< ::uint_least32_t>(character[3]) << 24u);
-    case STRATEGY_FORMAT_UTF_8:
-    case STRATEGY_FORMAT_CESU_8: {
-      ::uint_least16_t first  = 0u;
-      ::uint_least16_t second = 0u;
 
-      if (width == 1u) return character[0];
-      if (width == 2u) return ((character[0] & 0x1Fu) << 6) | (character[1] & 0x3Fu);
-      first = ((character[0] & 0x0Fu) << 12) | ((character[1] & 0x3Fu) << 6) | (character[2] & 0x3Fu);
-      if (width == 3u) return first;
-      if (width == 4u) return ((static_cast< ::uint_least32_t>(character[0] & 0x07u)) << 18u) | ((static_cast< ::uint_least32_t>(character[1] & 0x3Fu)) << 12u) | ((character[2] & 0x3Fu) << 6u) | (character[3] & 0x3Fu);
-      second = ((character[3] & 0x0Fu) << 12) | ((character[4] & 0x3Fu) << 6) | (character[5] & 0x3Fu);
-      return 0x10000u + ((static_cast< ::uint_least32_t>(first) - 0xD800u) << 10u) + (second - 0xDC00u);
-    }
     case STRATEGY_FORMAT_UTF_7:
     case STRATEGY_FORMAT_UTF_7_IMAP: {
       if (width == 1u) return character[0];
@@ -1154,10 +1171,13 @@ extern "C" ::std::size_t unicode(unsigned char const character[], enum format::e
       state.utf7.remainingCount = state.characterCount;
       state.offset              = position;
       return utf7::shifted(character, encoding, &state);
-    }
+    } break;
+
     default:;
   }
+
   state.endianness = endianness;
+
   return state::UNSUPPORTED;
 }
 
