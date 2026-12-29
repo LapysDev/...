@@ -3,7 +3,6 @@
 #include <cstddef>  // --> NULL; ::std::size_t
 #include <cstring>  // --> ::std::memcmp(…), ::std::memcpy(…), ::std::memmove(…), ::std::memset(…)
 #include <iso646.h> // --> and, not, or
-#include <new>      // --> new
 #include <stdint.h> // --> ::uint_least16_t, ::uint_least32_t
 
 /* ... */
@@ -402,169 +401,140 @@ struct format /* final */ {
 };
 
 struct state /* final */ {
-  struct bocu1_state /* final */ {
-    ::uint_least32_t previous : 21; // ->> Scalar-derived predictor with 0x10FFFF maximum
+  struct bocu1   /* final */ { ::uint_least32_t previous : 21; };                       // ->> Scalar-derived predictor with 0x10FFFF Unicode maximum
+  struct iso2022 /* final */ { unsigned char designations[4]; };                        // ->> Active G0–G3 designated graphic sets
+  struct unicode /* final */ { ::uint_least32_t pending[3]; unsigned char count : 2; }; // ->> Extra Unicode scalars produced by multibyte encoding sequences --> ::uint_least21_t
+  struct scsu    /* final */ { ::uint_least32_t windows[8]; unsigned char index : 3; }; // ->> Dynamic window bases and their active window index
+  union  utf16   /* final */ { struct /* final */ { ::uint_least16_t high, low; } surrogate; ::uint_least16_t surrogates[2]; };
+  struct utf7    /* final */ {
+    ::std::size_t    offset, byteCount, pendingCount; // ->> Decoder: Byte offset, byte total, and number of unicode scalars within current `.shifted` run
+    ::uint_least32_t bitBuffer : 21;                  // ->> Decoder: Un-consumed bits from Base64 sextets; Encoder: Un-emitted bits from UTF-16 code units
+    unsigned char    bitCount  : 5;                   // ->> Pending bit count (at most 21)
+    bool             shifted;                         // ->> Base64-shifted run or otherwise
   };
 
-  struct iso2022_state /* final */ {
-    unsigned char designations[4]; // ->> Active G0–G3 designated graphic sets
-  };
-
-  struct scalar_state /* final */ {
-    ::uint_least32_t pending[3]; // ->> Extra Unicode scalars produced by multibyte encoding sequences --> ::uint_least21_t
-    unsigned char    count : 2;
-  };
-
-  struct scsu_state /* final */ {
-    ::uint_least32_t windows[8]; // ->> Dynamic window bases
-    unsigned char    index : 3;  // ->> Active window index
-  };
-
-  struct utf7_state /* final */ {
-    ::std::size_t    offset;         // ->> Decoder: Byte offset within current `.shifted` run
-    ::std::size_t    byteCount;      // ->> Decoder: Total           in current `.shifted` run
-    ::std::size_t    pendingCount;   // ->> Decoder: Unicode scalars in current `.shifted` run
-    ::uint_least32_t bitBuffer : 21; // ->> Decoder: Un-consumed bits from Base64 sextets; Encoder: Un-emitted bits from UTF-16 code units
-    unsigned char    bitCount  : 5;  // ->> Pending bit count (at most 21)
-    bool             shifted;        // ->> Base64-shifted run or otherwise
-  };
-
-  union utf16_state {
-    struct /* final */ { ::uint_least16_t high, low; } surrogate;
-    ::uint_least16_t                                   surrogates[2];
-  };
-
-  struct decoder_state /* final */ {
-    ::std::size_t    characterCount; // ->> Characters produced (zero for shift commands and (usually) several for UTF-7 runs)
-    ::std::size_t    invalidCount;   // ->> Source bytes to skip when recovering from an error
-    ::std::size_t    offset;         // ->> Byte offset
-    ::uint_least32_t unicode : 21;   // ->> Stateful `next(…)` scalar
-    bool             stateful;       // --> Stateful decoding state initialized or otherwise
+  struct codec_state /* final */ {
+    ::std::size_t    characterCount; // ->> Decoder: Characters produced (zero for shift commands and (usually) several for UTF-7 runs)
+    ::std::size_t    invalidCount;   // ->> Decoder: Source bytes to skip when recovering from an error
+    ::std::size_t    offset;         // ->> Decoder: Byte offset
+    ::uint_least32_t unicode : 21;   // ->> Decoder: Stateful `next(…)` scalar
+    bool             stateful;       // --> Decoder: Stateful decoding state initialized or otherwise
     union {
-      struct state::bocu1_state   bocu1;
-      struct state::iso2022_state iso2022;
-      struct state::scalar_state  scalars;
-      struct state::scsu_state    scsu;
-      struct state::utf7_state    utf7;
-      union  state::utf16_state   utf16;
-    };
-  };
-
-  /* CONTINUE (Lapys) */
-  struct encoder_state /* final */ {
-    union {
-      struct state::bocu1_state   bocu1;
-      struct state::iso2022_state iso2022;
-      struct state::scsu_state    scsu;
-      struct state::utf7_state    utf7;
+      struct state::bocu1    bocu1;   // ->> Decoder; Encoder
+      struct state::iso2022  iso2022; // ->> Decoder; Encoder
+      struct state::unicode  scalars; // ->> Decoder
+      struct state::scsu     scsu;    // ->> Decoder; Encoder
+      struct state::utf7     utf7;    // ->> Decoder; Encoder
+      union  state::utf16    utf16;   // ->> Decoder
     };
   };
 
   /* ... */
-  enum /* : unsigned char:5 */ { ISO_2022_G1_DESIGNATED = 0x01u, ISO_2022_G2_DESIGNATED = 0x02u, ISO_2022_G3_DESIGNATED = 0x04u, ISO_2022_SHIFTED = 0x08u, SCSU_UNICODE = 0x10u, STATUS_MASK = 0x1Fu };
+  enum /* : unsigned char:5 */ { ISO_2022_G1_DESIGNATED = 0x01u, ISO_2022_G2_DESIGNATED = 0x02u, ISO_2022_G3_DESIGNATED = 0x04u, ISO_2022_SHIFTED = 0x08u, SCSU_UNICODE = 0x10u };
   static ::std::size_t const COMMANDED, INSUFFICIENT, MALFORMED, OVERENCODED, UNSUPPORTED;
 
-  enum policy   endianness : 3; // ->> Shared by the encoder and decoder
-  unsigned char status : 5;     // ->> Shared format shift/ designation flags
-  union { struct state::decoder_state decoder; struct state::encoder_state encoder; }; // ->> Caller chooses the direction; no runtime discriminator
+  enum policy   endianness : 3;
+  unsigned char status     : 5; // ->> Format designation/ shift flags
+  union { struct state::codec_state decoder, encoder; };
 
   /* ... */
-  inline state() /* noexcept */ :
-    endianness(static_cast<enum policy>(0x00u)),
-    status    (0x00u),
-    decoder  ()
+  inline state() /* noexcept */ : endianness(static_cast<enum policy>(0x00u)), status(0x00u)
   {}
 
-  /* ... ->> Initialises decoding state (the default direction) */
-  void reset(struct state::decoder_state state::* const member, enum format::encoding const encoding) /* noexcept */ {
-    (void) ::new (&(this ->* member)) struct state::decoder_state();
-    this -> decoder.characterCount = 0u;
-    this -> decoder.invalidCount   = 0u;
-    this -> decoder.offset         = 0u;
-    this -> decoder.unicode        = 0u;
-    this -> decoder.stateful = false;
-    this -> endianness             = static_cast<enum policy>(0x00u);
-    this -> status                 = 0x00u;
+  /* ... */
+  void reset(struct state::codec_state state::* const codec, enum format::encoding const encoding) /* noexcept */ {
+    this ->* codec      = state::codec_state();
+    this ->  endianness = static_cast<enum policy>(0x00u);
+    this ->  status     = 0x00u;
 
-    switch (format::strategy(encoding)) {
-      case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: {
-        (void) ::new (&this -> decoder.utf16) union state::utf16_state();
-        this -> decoder.utf16.surrogate.high = 0x0000u;
-        this -> decoder.utf16.surrogate.low  = 0x0000u;
-      } break;
+    if (codec == &state::decoder) {
+      this -> decoder.characterCount = 0u;
+      this -> decoder.invalidCount   = 0u;
+      this -> decoder.offset         = 0u;
+      this -> decoder.unicode        = 0u;
+      this -> decoder.stateful       = false;
 
-      case STRATEGY_FORMAT_BOCU_1: {
-        (void) ::new (&this -> decoder.bocu1) struct state::bocu1_state();
-        this -> decoder.stateful = true;
-        this -> decoder.bocu1.previous = 0x40u;
-      } break;
+      switch (format::strategy(encoding)) {
+        case STRATEGY_FORMAT_BOCU_1: {
+          this -> decoder.bocu1          = state::bocu1();
+          this -> decoder.bocu1.previous = 0x40u;
+          this -> decoder.stateful       = true;
+        } break;
 
-      case STRATEGY_FORMAT_SCSU: {
-        (void) ::new (&this -> decoder.scsu) struct state::scsu_state();
-        this -> decoder.stateful = true;
-        ::uint_least32_t const windows[] = {0x0080u, 0x00C0u, 0x0400u, 0x0600u, 0x0900u, 0x3040u, 0x30A0u, 0xFF00u};
-        (void) ::std::memcpy(this -> decoder.scsu.windows, windows, sizeof windows);
-        this -> decoder.scsu.index = 0u;
-      } break;
+        case STRATEGY_FORMAT_HZ_GB_2312: case STRATEGY_FORMAT_KOI7_SWITCHED:
+          this -> decoder.stateful = true;
+          break;
 
-      case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT:
-      case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2:
-      case STRATEGY_FORMAT_ISO_2022_KR: {
-        (void) ::new (&this -> decoder.iso2022) struct state::iso2022_state();
-        this -> decoder.stateful = true;
-      } break;
+        case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT:
+        case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2:
+        case STRATEGY_FORMAT_ISO_2022_KR: {
+          this -> decoder.iso2022  = state::iso2022();
+          this -> decoder.stateful = true;
+        } break;
 
-      case STRATEGY_FORMAT_HZ_GB_2312: case STRATEGY_FORMAT_KOI7_SWITCHED:
-        this -> decoder.stateful = true;
-        break;
+        case STRATEGY_FORMAT_SCSU: {
+          ::uint_least32_t const windows[] = {0x0080u, 0x00C0u, 0x0400u, 0x0600u, 0x0900u, 0x3040u, 0x30A0u, 0xFF00u};
 
-      case STRATEGY_FORMAT_UTF_7: case STRATEGY_FORMAT_UTF_7_IMAP: {
-        (void) ::new (&this -> decoder.utf7) struct state::utf7_state();
-        this -> decoder.utf7.bitCount     = 0u;
-        this -> decoder.utf7.bitBuffer    = 0u;
-        this -> decoder.utf7.byteCount    = 0u;
-        this -> decoder.utf7.offset       = 0u;
-        this -> decoder.utf7.pendingCount = 0u;
-      } break;
+          // ...
+          this -> decoder.scsu       = state::scsu();
+          this -> decoder.scsu.index = 0u;
+          this -> decoder.stateful   = true;
 
-      default: {
-        for (this -> decoder.scalars.count = sizeof this -> decoder.scalars.pending / sizeof(::uint_least32_t); this -> decoder.scalars.count; )
-        this -> decoder.scalars.pending[--this -> decoder.scalars.count] = 0x000000u;
-      } break;
+          (void) ::std::memcpy(this -> decoder.scsu.windows, windows, sizeof windows);
+        } break;
+
+        case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: {
+          this -> decoder.utf16                = state::utf16();
+          this -> decoder.utf16.surrogate.high = 0x0000u;
+          this -> decoder.utf16.surrogate.low  = 0x0000u;
+        } break;
+
+        case STRATEGY_FORMAT_UTF_7: case STRATEGY_FORMAT_UTF_7_IMAP: {
+          this -> decoder.utf7              = state::utf7();
+          this -> decoder.utf7.bitCount     = 0u;
+          this -> decoder.utf7.bitBuffer    = 0u;
+          this -> decoder.utf7.byteCount    = 0u;
+          this -> decoder.utf7.offset       = 0u;
+          this -> decoder.utf7.pendingCount = 0u;
+        } break;
+
+        default: /* --> .decoder.scalars */ {
+          for (this -> decoder.scalars.count = sizeof this -> decoder.scalars.pending / sizeof(::uint_least32_t); this -> decoder.scalars.count; )
+          this -> decoder.scalars.pending[--this -> decoder.scalars.count] = 0x000000u;
+        } break;
+      }
     }
-  }
 
-  /* ... ->> Initialises the separate encoding union member */
-  void reset(struct state::encoder_state state::* const member, enum format::encoding const encoding) /* noexcept */ {
-    this -> endianness      = static_cast<enum policy>(0x00u);
-    this -> status          = 0x00u;
-    (void) ::new (&(this ->* member)) struct state::encoder_state();
+    else if (codec == &state::encoder) {
+      switch (format::strategy(encoding)) {
+        case STRATEGY_FORMAT_BOCU_1: {
+          this -> encoder.bocu1          = state::bocu1();
+          this -> encoder.bocu1.previous = 0x40u;
+        } break;
 
-    switch (format::strategy(encoding)) {
-      case STRATEGY_FORMAT_BOCU_1: {
-        (void) ::new (&this -> encoder.bocu1) struct state::bocu1_state();
-        this -> encoder.bocu1.previous = 0x40u;
-      } break;
+        case STRATEGY_FORMAT_SCSU: {
+          ::uint_least32_t const windows[] = {0x0080u, 0x00C0u, 0x0400u, 0x0600u, 0x0900u, 0x3040u, 0x30A0u, 0xFF00u};
 
-      case STRATEGY_FORMAT_SCSU: {
-        (void) ::new (&this -> encoder.scsu) struct state::scsu_state();
-        ::uint_least32_t const windows[] = {0x0080u, 0x00C0u, 0x0400u, 0x0600u, 0x0900u, 0x3040u, 0x30A0u, 0xFF00u};
-        (void) ::std::memcpy(this -> encoder.scsu.windows, windows, sizeof windows);
-        this -> encoder.scsu.index = 0u;
-      } break;
+          // ...
+          this -> encoder.scsu       = state::scsu();
+          this -> encoder.scsu.index = 0u;
 
-      case STRATEGY_FORMAT_HZ_GB_2312: case STRATEGY_FORMAT_KOI7_SWITCHED:
-      case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT:
-      case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2:
-      case STRATEGY_FORMAT_ISO_2022_KR: {
-        (void) ::new (&this -> encoder.iso2022) struct state::iso2022_state();
-      } break;
+          (void) ::std::memcpy(this -> encoder.scsu.windows, windows, sizeof windows);
+        } break;
 
-      case STRATEGY_FORMAT_UTF_7: case STRATEGY_FORMAT_UTF_7_IMAP: {
-        (void) ::new (&this -> encoder.utf7) struct state::utf7_state();
-      } break;
+        case STRATEGY_FORMAT_HZ_GB_2312: case STRATEGY_FORMAT_KOI7_SWITCHED:
+        case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT:
+        case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2:
+        case STRATEGY_FORMAT_ISO_2022_KR:
+          this -> encoder.iso2022 = state::iso2022();
+          break;
 
-      default:;
+        case STRATEGY_FORMAT_UTF_7: case STRATEGY_FORMAT_UTF_7_IMAP:
+          this -> encoder.utf7 = state::utf7();
+          break;
+
+        default:;
+      }
     }
   }
 };
@@ -575,40 +545,37 @@ struct state /* final */ {
                       state::UNSUPPORTED  = static_cast< ::std::size_t>(-5);
 
 struct unicode /* final */ {
-  // UPDATE (Lapys) -> Add distinct reference-backed tables for missing registered single-byte sets; 0xFFFF must remain reserved for genuinely undefined byte positions.
-  struct byte /* final */ {
-    /* constexpr */ static ::uint_least16_t const BS_VIEWDATA[], DK_US[], ISO_646_BASIC_1983[], JUS_I_B1_003_MAC[], JUS_I_B1_003_SERB[], NATS_DANO_ADD[], NATS_SEFI_ADD[], US_DK[];
-
-    /* constexpr */ static ::uint_least16_t const ADOBE_STANDARD_ENCODING       [], ADOBE_SYMBOL_ENCODING[], ASMO_449[],
-                                                  BRF                           [], BS_4730              [],
-                                                  CSA_Z243_4_1985_1             [], CSA_Z243_4_1985_2    [], CSN_369103  [],
-                                                  DEC_MCS                       [], DIN_66003            [], DS_2089     [],
-                                                  EBCDIC_AT_DE                  [], EBCDIC_AT_DE_A       [], EBCDIC_CA_FR[], EBCDIC_DK_NO[], EBCDIC_DK_NO_A[], EBCDIC_ES[], EBCDIC_ES_A[], EBCDIC_ES_S[], EBCDIC_FI_SE[], EBCDIC_FI_SE_A[], EBCDIC_FR[], EBCDIC_IT[], EBCDIC_PT[], EBCDIC_UK[], EBCDIC_US[], ECMA_CYRILLIC[], ES[], ES2[],
-                                                  GB_1988_80                    [], GOST_19768_74        [], GREEK7      [], GREEK7_OLD  [], GREEK_CCITT   [],
-                                                  HP_ROMAN8                     [], HP_DESKTOP[], HP_LEGAL[], HP_MATH8[], HP_PI_FONT[], ANSI_X3_110_1983[], T_61_8BIT[],
-                                                  IBM00858                      [], IBM01140        [], IBM01141 [], IBM01142    [], IBM01143[], IBM01144[], IBM01145[], IBM01146[], IBM01147[], IBM01148[], IBM01149[], IBM037[], IBM038[], IBM1026[], IBM1047[], IBM273[], IBM274[], IBM275[], IBM277[], IBM278[], IBM280[], IBM281[], IBM284[], IBM285[], IBM290[], IBM297[], IBM420[], IBM423[], IBM424[], IBM437[], IBM500[], IBM775[], IBM850[], IBM851[], IBM852[], IBM855[], IBM857[], IBM860[], IBM861[], IBM862[], IBM863[], IBM864[], IBM865[], IBM866[], IBM868[], IBM869[], IBM870[], IBM871[], IBM880[], IBM904[], IBM905[], IBM918[], IBM_THAI[], INIS_8[], INIS_CYRILLIC[], ISO_10367_BOX[], ISO_2033_1983[], ISO_5427[], ISO_5427_1981[], ISO_5428_1980[], ISO_8859_10[], ISO_8859_11[], ISO_8859_13[], ISO_8859_14[], ISO_8859_15[], ISO_8859_16[], ISO_8859_1_1987[], ISO_8859_2_1987[], ISO_8859_3_1988[], ISO_8859_4_1988[], ISO_8859_5_1988[], ISO_8859_6_1987[], ISO_8859_7_1987[], ISO_8859_8_1988[], ISO_8859_9_1989[], IT[],
-                                                  JIS_C6220_1969_JP             [], JIS_C6229_1984_B[], JIS_X0201[], JUS_I_B1_002[],
-                                                  KOI8_R                        [], KOI8_U          [], KSC5636  [], KZ_1048     [],
-                                                  LATIN_GREEK                   [], LATIN_GREEK_1   [],
-                                                  MACINTOSH                     [], MICROSOFT_PUBLISHING[], MSZ_7795_3      [],
-                                                  NATS_DANO                     [], NATS_SEFI       [], NC_NC00_10_81[], NF_Z_62_010[], NF_Z_62_010__1973[], NS_4551_1[], NS_4551_2[],
-                                                  PT                            [], PT2             [], PTCP154      [], PC8_DANISH_NORWEGIAN[], PC8_TURKISH[],
-                                                  SEN_850200_B                  [], SEN_850200_C    [],
-                                                  TIS_620                       [], TSCII           [][4],
-                                                  VISCII                        [], VENTURA_INTERNATIONAL[], VENTURA_MATH[], VENTURA_US[],
-                                                  WINDOWS_1250                  [], WINDOWS_1251[], WINDOWS_1252[], WINDOWS_1253[], WINDOWS_1254[], WINDOWS_1255[], WINDOWS_1256[], WINDOWS_1257[], WINDOWS_1258[], WINDOWS_874[],
-                                                  X_ADOBE_ZAPF_DINGBATS_ENCODING[],
-                                                   IBM00924[], IBM891[], IBM903[], IEC_P27_1[], INIS[], ISO_11548_1[], ISO_646_IRV_1983[];
-  };
-
-  struct gb18030_revision /* final */ {
-    ::uint_least32_t key, previous, current;
-    static struct unicode::gb18030_revision const TWO_BYTE[], FOUR_BYTE[];
+  struct byte /* final */ /* ->> 0xFFFF for undefined byte positions */ {
+    /* constexpr */ static ::uint_least16_t const ADOBE_STANDARD_ENCODING       [], ADOBE_SYMBOL_ENCODING[], ANSI_X3_110_1983[], ASMO_449[],
+                                                  BRF                           [], BS_4730              [], BS_VIEWDATA     [],
+                                                  CSA_Z243_4_1985_1             [], CSA_Z243_4_1985_2    [], CSN_369103      [],
+                                                  DEC_MCS                       [], DIN_66003            [], DK_US           [], DS_2089     [],
+                                                  EBCDIC_AT_DE                  [], EBCDIC_AT_DE_A       [], EBCDIC_CA_FR    [], EBCDIC_DK_NO[], EBCDIC_DK_NO_A  [], EBCDIC_ES[], EBCDIC_ES_A[], EBCDIC_ES_S[], EBCDIC_FI_SE[], EBCDIC_FI_SE_A[], EBCDIC_FR[], EBCDIC_IT[], EBCDIC_PT[], EBCDIC_UK[], EBCDIC_US[], ECMA_CYRILLIC[], ES2[], ES[],
+                                                  GB_1988_80                    [], GOST_19768_74        [], GREEK7          [], GREEK7_OLD  [], GREEK_CCITT     [],
+                                                  HP_DESKTOP                    [], HP_LEGAL             [], HP_MATH8        [], HP_PI_FONT  [], HP_ROMAN8       [],
+                                                  IBM037                        [], IBM038               [], IBM273          [], IBM274      [], IBM275          [], IBM277           [], IBM278[], IBM280[], IBM281[], IBM284[], IBM285[], IBM290[], IBM297[], IBM420[], IBM423[], IBM424[], IBM437[], IBM500[], IBM775[], IBM850[], IBM851[], IBM852[], IBM855[], IBM857[], IBM00858[], IBM860[], IBM861[], IBM862[], IBM863[], IBM864[], IBM865[], IBM866[], IBM868[], IBM869[], IBM870[], IBM871[], IBM880[], IBM891[], IBM903[], IBM904[], IBM905[], IBM918[], IBM00924[], IBM1026[], IBM1047[], IBM01140[], IBM01141[], IBM01142[], IBM01143[], IBM01144[], IBM01145[], IBM01146[], IBM01147[], IBM01148[], IBM01149[], IBM_THAI[], IEC_P27_1[], INIS[], INIS_8[], INIS_CYRILLIC[], ISO_646_BASIC_1983[], ISO_646_IRV_1983[], ISO_2033_1983[], ISO_5427[], ISO_5427_1981[], ISO_5428_1980[], ISO_8859_1_1987[], ISO_8859_2_1987[], ISO_8859_3_1988[], ISO_8859_4_1988[], ISO_8859_5_1988[], ISO_8859_6_1987[], ISO_8859_7_1987[], ISO_8859_8_1988[], ISO_8859_9_1989[], ISO_8859_10[], ISO_8859_11[], ISO_8859_13[], ISO_8859_14[], ISO_8859_15[], ISO_8859_16[], ISO_10367_BOX[], ISO_11548_1[], IT[],
+                                                  JIS_C6220_1969_JP             [], JIS_C6229_1984_B     [], JIS_X0201       [], JUS_I_B1_002[], JUS_I_B1_003_MAC[], JUS_I_B1_003_SERB[],
+                                                  KOI8_R                        [], KOI8_U               [], KSC5636         [], KZ_1048     [],
+                                                  LATIN_GREEK                   [], LATIN_GREEK_1        [],
+                                                  MACINTOSH                     [], MICROSOFT_PUBLISHING [], MSZ_7795_3[],
+                                                  NATS_DANO                     [], NATS_DANO_ADD        [], NATS_SEFI [], NATS_SEFI_ADD[], NC_NC00_10_81[], NF_Z_62_010[], NF_Z_62_010__1973[], NS_4551_1[], NS_4551_2[],
+                                                  PC8_DANISH_NORWEGIAN          [], PC8_TURKISH          [], PT2       [], PT           [], PTCP154      [],
+                                                  SEN_850200_B                  [], SEN_850200_C         [],
+                                                  T_61_8BIT                     [], TIS_620              [], TSCII[][4],
+                                                  US_DK                         [],
+                                                  VENTURA_INTERNATIONAL         [], VENTURA_MATH[], VENTURA_US  [], VISCII      [],
+                                                  WINDOWS_874                   [], WINDOWS_1250[], WINDOWS_1251[], WINDOWS_1252[], WINDOWS_1253[], WINDOWS_1254[], WINDOWS_1255[], WINDOWS_1256[], WINDOWS_1257[], WINDOWS_1258[],
+                                                  X_ADOBE_ZAPF_DINGBATS_ENCODING[];
   };
 
   struct gb18030 /* final */ {
-    /* constexpr */ static struct unicode::gb18030 const GB18030[];
-    ::uint_least32_t begin, end, scalar;
+    /* constexpr */ static struct unicode::gb18030 const FOUR_BYTE[],
+                                                         GB18030  [],
+                                                         TWO_BYTE [];
+
+    union { ::uint_least32_t begin,  key; };      // ->> Range start  or revision sequence pointer
+    union { ::uint_least32_t end,    previous; }; // ->> Range end    or GB18030:2005      scalar
+    union { ::uint_least32_t scalar, current; };  // ->> Range scalar or GB18030:2022      scalar
   };
 
   struct multibyte /* final */ {
@@ -625,658 +592,14 @@ struct unicode /* final */ {
 
 /* ... ->> Characters are either Unicode scalars or multibyte code units */
 extern "C" {
-  static ::std::size_t bom   (enum format::encoding, unsigned char[], ::std::size_t, enum policy) /* noexcept */,
+  static ::std::size_t bom   (enum format::encoding, unsigned char[], ::std::size_t,                                          enum policy)                /* noexcept */,
                        encode(enum format::encoding, unsigned char[], ::uint_least32_t const[], ::std::size_t, ::std::size_t, enum policy, struct state*) /* noexcept */,
-                       nul   (enum format::encoding, unsigned char[], ::std::size_t) /* noexcept */;
-
-  static ::std::size_t bytelength(enum format::encoding, unsigned char const[], struct state*) /* noexcept */,
-                       decode    (enum format::encoding, unsigned char const[], ::std::size_t, ::uint_least32_t*, struct state*) /* noexcept */,
-                       length    (enum format::encoding, unsigned char const[], enum policy, struct state*) /* noexcept */,
-                       next      (enum format::encoding, unsigned char const[], ::std::size_t, struct state*) /* noexcept */;
-}
-
-// ->> Decode one encoded character or shifted UTF-7 run to a sequence of Unicode scalars.
-// ->> NULL output performs a non-mutating size query. A command emits zero scalars.
-// ->> The caller must provide enough uint_least32_t slots; errors use state::* sentinels.
-extern "C" ::std::size_t decode(enum format::encoding const encoding, unsigned char const character[], ::std::size_t const byteLength = 0u, ::uint_least32_t* const scalars = NULL, struct state* const decodeState = NULL) /* noexcept */ {
-  struct scalar_decoder /* final */ {
-    static ::std::size_t one(unsigned char const character[], enum format::encoding const encoding, ::std::size_t const byteLength, struct state* const decodeState) /* noexcept */ {
-      typedef struct state nostate;
-      struct utf7 /* final */ {
-        // ... ->> UTF-7 shifted runs yield one Unicode scalar per call so keep the source pointer at the run’s start until the last scalar has been delivered
-        static ::std::size_t shifted(unsigned char const character[], enum format::encoding const encoding, struct state* const state) /* noexcept */ {
-          for (::uint_least16_t highSurrogate = 0u; state -> decoder.utf7.byteCount != state -> decoder.utf7.offset; ) {
-            unsigned char const byte = character[state -> decoder.utf7.offset++];
-
-            // ...
-            if      ('+' == byte)                                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | 62u;
-            else if (byte == (format::UTF_7_IMAP == encoding ? ',' : '/')) state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | 63u;
-            else if (byte >= 'A' and byte <= 'Z')                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | (byte - 'A');
-            else if (byte >= 'a' and byte <= 'z')                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | (byte - 'a' + 26u);
-            else if (byte >= '0' and byte <= '9')                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | (byte - '0' + 52u);
-            else                                                           break; // ->> '-' or implicit run terminator
-
-            state -> decoder.utf7.bitCount += 6u;
-
-            if (state -> decoder.utf7.bitCount >= 16u) {
-              ::uint_least16_t unit;
-
-              // ...
-              state -> decoder.utf7.bitCount -= 16u;
-              unit                    = (state -> decoder.utf7.bitBuffer >> state -> decoder.utf7.bitCount) & 0xFFFFu;
-              state -> decoder.utf7.bitBuffer     &= (static_cast< ::uint_least32_t>(1u) << state -> decoder.utf7.bitCount) - 1u;
-
-              if (unit >= 0xD800u and unit <= 0xDBFFu) {
-                highSurrogate = unit;
-                continue;
-              }
-
-              state -> decoder.utf7.pendingCount--;
-              state -> decoder.characterCount = 1u;
-              state -> decoder.offset        += 0u == state -> decoder.utf7.pendingCount ? state -> decoder.utf7.byteCount : 0u;
-
-              return 0u != highSurrogate ? 0x10000u + ((static_cast< ::uint_least32_t>(highSurrogate) - 0xD800u) << 10u) + (unit - 0xDC00u) : unit;
-            }
-          }
-
-          return state::MALFORMED; // ->> Inconsistent UTF-7 parser state
-        }
-      };
-
-      ::std::size_t                                                                                         width           = 0u;
-      struct state                                                                                         &state           = NULL == decodeState ? const_cast<struct state&>(static_cast<struct state const&>(nostate())) : *decodeState;
-      enum   policy const                                                                                   strategy        = format::strategy(encoding);
-      ::std::size_t const                                                                                   position        = state.decoder.offset;
-      bool                                                                                                  mappingDirectly = false;
-      ::uint_least16_t const                                                                               *mapping         = NULL;
-      ::std::size_t                                                                                   const length          = byteLength;
-      enum policy                                                                                     const endianness      = state.endianness;
-      enum /* : unsigned char:3 */ { CATEGORY, CATEGORY_ASCII, CATEGORY_DOUBLE_94, CATEGORY_UNICODE } const category        = (
-        STRATEGY_FORMAT_CESU_8 == strategy or
-        STRATEGY_FORMAT_UCS_2  == strategy or STRATEGY_FORMAT_UCS_4      == strategy or
-        STRATEGY_FORMAT_UTF_16 == strategy or STRATEGY_FORMAT_UTF_16BE   == strategy or STRATEGY_FORMAT_UTF_16LE == strategy or
-        STRATEGY_FORMAT_UTF_32 == strategy or STRATEGY_FORMAT_UTF_32BE   == strategy or STRATEGY_FORMAT_UTF_32LE == strategy or
-        STRATEGY_FORMAT_UTF_7  == strategy or STRATEGY_FORMAT_UTF_7_IMAP == strategy or
-        STRATEGY_FORMAT_UTF_8  == strategy
-          ? CATEGORY_UNICODE :
-
-        format::GB_2312_80     == encoding or
-        format::JIS_C6226_1978 == encoding or format::JIS_C6226_1983 == encoding or format::JIS_X0212_1990 == encoding or
-        format::KS_C_5601_1987 == encoding
-          ? CATEGORY_DOUBLE_94 :
-
-        format::BIG5        == encoding or format::BIG5_HKSCS == encoding or
-        format::CP51932     == encoding or
-        format::EUC_JP      == encoding or format::EUC_KR      == encoding or format::EUC_TW   == encoding or
-        format::GB18030     == encoding or format::GB18030_2005 == encoding or format::GB18030_2022 == encoding or format::GB2312      == encoding or format::GBK      == encoding or
-        format::JOHAB       == encoding or format::SHIFT_JIS   == encoding or format::US_ASCII == encoding or
-        format::WINDOWS_31J == encoding or format::WINDOWS_949 == encoding
-          ? CATEGORY_ASCII :
-
-        CATEGORY
-      );
-
-      // ...
-      if ((format::UTF_7 == encoding or format::UTF_7_IMAP == encoding) and (0u != state.decoder.utf7.pendingCount and NULL != decodeState))
-      return utf7::shifted(character, encoding, &state);
-
-      switch (encoding) {
-        // ->> Restrict byte-mapped encodings to explicitly supplied Unicode mappings; Multibyte multibyte formats use embedded mappings and GB18030 range conversion
-        case format::ANSI_X3_110_1983: mapping = unicode::byte::ANSI_X3_110_1983; mappingDirectly = true; break;
-        case format::T_61_8BIT:        mapping = unicode::byte::T_61_8BIT;        mappingDirectly = true; break;
-        case format::ADOBE_STANDARD_ENCODING:        mapping = unicode::byte::ADOBE_STANDARD_ENCODING;        mappingDirectly = true;  break;
-        case format::ADOBE_SYMBOL_ENCODING:          mapping = unicode::byte::ADOBE_SYMBOL_ENCODING;          mappingDirectly = true;  break;
-        case format::ASMO_449:                       mapping = unicode::byte::ASMO_449;                       mappingDirectly = true;  break;
-        case format::BRF:                            mapping = unicode::byte::BRF;                            mappingDirectly = true;  break;
-        case format::BS_4730:                        mapping = unicode::byte::BS_4730;                        mappingDirectly = true;  break;
-        case format::CSA_Z243_4_1985_1:              mapping = unicode::byte::CSA_Z243_4_1985_1;              mappingDirectly = true;  break;
-        case format::CSA_Z243_4_1985_2:              mapping = unicode::byte::CSA_Z243_4_1985_2;              mappingDirectly = true;  break;
-        case format::CSN_369103:                     mapping = unicode::byte::CSN_369103;                     mappingDirectly = true;  break;
-        case format::DIN_66003:                      mapping = unicode::byte::DIN_66003;                      mappingDirectly = true;  break;
-        case format::DS_2089:                        mapping = unicode::byte::DS_2089;                        mappingDirectly = true;  break;
-        case format::EBCDIC_AT_DE:                   mapping = unicode::byte::EBCDIC_AT_DE;                   mappingDirectly = true;  break;
-        case format::EBCDIC_AT_DE_A:                 mapping = unicode::byte::EBCDIC_AT_DE_A;                 mappingDirectly = true;  break;
-        case format::EBCDIC_CA_FR:                   mapping = unicode::byte::EBCDIC_CA_FR;                   mappingDirectly = true;  break;
-        case format::EBCDIC_DK_NO:                   mapping = unicode::byte::EBCDIC_DK_NO;                   mappingDirectly = true;  break;
-        case format::EBCDIC_DK_NO_A:                 mapping = unicode::byte::EBCDIC_DK_NO_A;                 mappingDirectly = true;  break;
-        case format::EBCDIC_ES:                      mapping = unicode::byte::EBCDIC_ES;                      mappingDirectly = true;  break;
-        case format::EBCDIC_ES_A:                    mapping = unicode::byte::EBCDIC_ES_A;                    mappingDirectly = true;  break;
-        case format::EBCDIC_ES_S:                    mapping = unicode::byte::EBCDIC_ES_S;                    mappingDirectly = true;  break;
-        case format::EBCDIC_FI_SE:                   mapping = unicode::byte::EBCDIC_FI_SE;                   mappingDirectly = true;  break;
-        case format::EBCDIC_FI_SE_A:                 mapping = unicode::byte::EBCDIC_FI_SE_A;                 mappingDirectly = true;  break;
-        case format::EBCDIC_FR:                      mapping = unicode::byte::EBCDIC_FR;                      mappingDirectly = true;  break;
-        case format::EBCDIC_IT:                      mapping = unicode::byte::EBCDIC_IT;                      mappingDirectly = true;  break;
-        case format::EBCDIC_PT:                      mapping = unicode::byte::EBCDIC_PT;                      mappingDirectly = true;  break;
-        case format::EBCDIC_UK:                      mapping = unicode::byte::EBCDIC_UK;                      mappingDirectly = true;  break;
-        case format::EBCDIC_US:                      mapping = unicode::byte::EBCDIC_US;                      mappingDirectly = true;  break;
-        case format::ES:                             mapping = unicode::byte::ES;                             mappingDirectly = true;  break;
-        case format::ES2:                            mapping = unicode::byte::ES2;                            mappingDirectly = true;  break;
-        case format::GB_1988_80:                     mapping = unicode::byte::GB_1988_80;                     mappingDirectly = true;  break;
-        case format::GREEK7:                         mapping = unicode::byte::GREEK7;                         mappingDirectly = true;  break;
-        case format::GREEK7_OLD:                     mapping = unicode::byte::GREEK7_OLD;                     mappingDirectly = true;  break;
-        case format::GREEK_CCITT:                    mapping = unicode::byte::GREEK_CCITT;                    mappingDirectly = true;  break;
-        case format::IBM01140:                       mapping = unicode::byte::IBM01140;                       mappingDirectly = true;  break;
-        case format::IBM01141:                       mapping = unicode::byte::IBM01141;                       mappingDirectly = true;  break;
-        case format::IBM01142:                       mapping = unicode::byte::IBM01142;                       mappingDirectly = true;  break;
-        case format::IBM01143:                       mapping = unicode::byte::IBM01143;                       mappingDirectly = true;  break;
-        case format::IBM01144:                       mapping = unicode::byte::IBM01144;                       mappingDirectly = true;  break;
-        case format::IBM01145:                       mapping = unicode::byte::IBM01145;                       mappingDirectly = true;  break;
-        case format::IBM01146:                       mapping = unicode::byte::IBM01146;                       mappingDirectly = true;  break;
-        case format::IBM01147:                       mapping = unicode::byte::IBM01147;                       mappingDirectly = true;  break;
-        case format::IBM01148:                       mapping = unicode::byte::IBM01148;                       mappingDirectly = true;  break;
-        case format::IBM01149:                       mapping = unicode::byte::IBM01149;                       mappingDirectly = true;  break;
-        case format::IBM037:                         mapping = unicode::byte::IBM037;                         mappingDirectly = true;  break;
-        case format::IBM038:                         mapping = unicode::byte::IBM038;                         mappingDirectly = true;  break;
-        case format::IBM1026:                        mapping = unicode::byte::IBM1026;                        mappingDirectly = true;  break;
-        case format::IBM1047:                        mapping = unicode::byte::IBM1047;                        mappingDirectly = true;  break;
-        case format::IBM273:                         mapping = unicode::byte::IBM273;                         mappingDirectly = true;  break;
-        case format::IBM274:                         mapping = unicode::byte::IBM274;                         mappingDirectly = true;  break;
-        case format::IBM275:                         mapping = unicode::byte::IBM275;                         mappingDirectly = true;  break;
-        case format::IBM277:                         mapping = unicode::byte::IBM277;                         mappingDirectly = true;  break;
-        case format::IBM278:                         mapping = unicode::byte::IBM278;                         mappingDirectly = true;  break;
-        case format::IBM280:                         mapping = unicode::byte::IBM280;                         mappingDirectly = true;  break;
-        case format::IBM281:                         mapping = unicode::byte::IBM281;                         mappingDirectly = true;  break;
-        case format::IBM284:                         mapping = unicode::byte::IBM284;                         mappingDirectly = true;  break;
-        case format::IBM285:                         mapping = unicode::byte::IBM285;                         mappingDirectly = true;  break;
-        case format::IBM290:                         mapping = unicode::byte::IBM290;                         mappingDirectly = true;  break;
-        case format::IBM297:                         mapping = unicode::byte::IBM297;                         mappingDirectly = true;  break;
-        case format::IBM420:                         mapping = unicode::byte::IBM420;                         mappingDirectly = true;  break;
-        case format::IBM423:                         mapping = unicode::byte::IBM423;                         mappingDirectly = true;  break;
-        case format::IBM424:                         mapping = unicode::byte::IBM424;                         mappingDirectly = true;  break;
-        case format::IBM500:                         mapping = unicode::byte::IBM500;                         mappingDirectly = true;  break;
-        case format::IBM864:                         mapping = unicode::byte::IBM864;                         mappingDirectly = true;  break;
-        case format::IBM870:                         mapping = unicode::byte::IBM870;                         mappingDirectly = true;  break;
-        case format::IBM871:                         mapping = unicode::byte::IBM871;                         mappingDirectly = true;  break;
-        case format::IBM880:                         mapping = unicode::byte::IBM880;                         mappingDirectly = true;  break;
-        case format::IBM905:                         mapping = unicode::byte::IBM905;                         mappingDirectly = true;  break;
-        case format::IBM918:                         mapping = unicode::byte::IBM918;                         mappingDirectly = true;  break;
-        case format::IBM_THAI:                       mapping = unicode::byte::IBM_THAI;                       mappingDirectly = true;  break;
-        case format::INIS_8:                         mapping = unicode::byte::INIS_8;                         mappingDirectly = true;  break;
-        case format::INIS_CYRILLIC:                  mapping = unicode::byte::INIS_CYRILLIC;                  mappingDirectly = true;  break;
-        case format::ISO_2033_1983:                  mapping = unicode::byte::ISO_2033_1983;                  mappingDirectly = true;  break;
-        case format::ISO_5427:                       mapping = unicode::byte::ISO_5427;                       mappingDirectly = true;  break;
-        case format::ISO_5427_1981:                  mapping = unicode::byte::ISO_5427_1981;                  mappingDirectly = true;  break;
-        case format::ISO_5428_1980:                  mapping = unicode::byte::ISO_5428_1980;                  mappingDirectly = true;  break;
-        case format::ISO_IR_90:                      mapping = unicode::byte::CSN_369103;                     mappingDirectly = true;  break;
-        case format::IT:                             mapping = unicode::byte::IT;                             mappingDirectly = true;  break;
-        case format::JIS_C6220_1969_JP:              mapping = unicode::byte::JIS_C6220_1969_JP;              mappingDirectly = true;  break;
-        case format::JIS_C6220_1969_RO:              mapping = unicode::byte::JIS_C6220_1969_JP;              mappingDirectly = true;  break;
-        case format::JIS_C6229_1984_B:               mapping = unicode::byte::JIS_C6229_1984_B;               mappingDirectly = true;  break;
-        case format::JIS_X0201:                      mapping = unicode::byte::JIS_X0201;                      mappingDirectly = true;  break;
-        case format::JUS_I_B1_002:                   mapping = unicode::byte::JUS_I_B1_002;                   mappingDirectly = true;  break;
-        case format::KSC5636:                        mapping = unicode::byte::KSC5636;                        mappingDirectly = true;  break;
-        case format::LATIN_GREEK:                    mapping = unicode::byte::LATIN_GREEK;                    mappingDirectly = true;  break;
-        case format::LATIN_GREEK_1:                  mapping = unicode::byte::LATIN_GREEK_1;                  mappingDirectly = true;  break;
-        case format::MSZ_7795_3:                     mapping = unicode::byte::MSZ_7795_3;                     mappingDirectly = true;  break;
-        case format::NATS_DANO:                      mapping = unicode::byte::NATS_DANO;                      mappingDirectly = true;  break;
-        case format::NATS_SEFI:                      mapping = unicode::byte::NATS_SEFI;                      mappingDirectly = true;  break;
-        case format::NC_NC00_10_81:                  mapping = unicode::byte::NC_NC00_10_81;                  mappingDirectly = true;  break;
-        case format::NF_Z_62_010:                    mapping = unicode::byte::NF_Z_62_010;                    mappingDirectly = true;  break;
-        case format::NF_Z_62_010__1973:              mapping = unicode::byte::NF_Z_62_010__1973;              mappingDirectly = true;  break;
-        case format::NS_4551_1:                      mapping = unicode::byte::NS_4551_1;                      mappingDirectly = true;  break;
-        case format::NS_4551_2:                      mapping = unicode::byte::NS_4551_2;                      mappingDirectly = true;  break;
-        case format::PT:                             mapping = unicode::byte::PT;                             mappingDirectly = true;  break;
-        case format::PT2:                            mapping = unicode::byte::PT2;                            mappingDirectly = true;  break;
-        case format::SEN_850200_B:                   mapping = unicode::byte::SEN_850200_B;                   mappingDirectly = true;  break;
-        case format::SEN_850200_C:                   mapping = unicode::byte::SEN_850200_C;                   mappingDirectly = true;  break;
-        case format::VISCII:                         mapping = unicode::byte::VISCII;                         mappingDirectly = true;  break;
-        case format::X_ADOBE_ZAPF_DINGBATS_ENCODING: mapping = unicode::byte::X_ADOBE_ZAPF_DINGBATS_ENCODING; mappingDirectly = true;  break;
-
-        case format::DEC_MCS:         mapping = unicode::byte::DEC_MCS;         mappingDirectly = false; break;
-        case format::ECMA_CYRILLIC:   mapping = unicode::byte::ECMA_CYRILLIC;   mappingDirectly = false; break;
-        case format::GOST_19768_74:   mapping = unicode::byte::GOST_19768_74;   mappingDirectly = false; break;
-        case format::HP_DESKTOP: mapping = unicode::byte::HP_DESKTOP; mappingDirectly = true; break;
-        case format::HP_LEGAL: mapping = unicode::byte::HP_LEGAL; mappingDirectly = true; break;
-        case format::HP_MATH8: mapping = unicode::byte::HP_MATH8; mappingDirectly = true; break;
-        case format::HP_PI_FONT: mapping = unicode::byte::HP_PI_FONT; mappingDirectly = true; break;
-        case format::MICROSOFT_PUBLISHING: mapping = unicode::byte::MICROSOFT_PUBLISHING; mappingDirectly = true; break;
-        case format::PC8_DANISH_NORWEGIAN: mapping = unicode::byte::PC8_DANISH_NORWEGIAN; mappingDirectly = true; break;
-        case format::PC8_TURKISH: mapping = unicode::byte::PC8_TURKISH; mappingDirectly = true; break;
-        case format::VENTURA_INTERNATIONAL: mapping = unicode::byte::VENTURA_INTERNATIONAL; mappingDirectly = true; break;
-        case format::VENTURA_US: mapping = unicode::byte::VENTURA_US; mappingDirectly = true; break;
-        case format::VENTURA_MATH: mapping = unicode::byte::VENTURA_MATH; mappingDirectly = true; break;
-        case format::HP_ROMAN8:       mapping = unicode::byte::HP_ROMAN8;       mappingDirectly = false; break;
-        case format::IBM00858:        mapping = unicode::byte::IBM00858;        mappingDirectly = false; break;
-        case format::IBM437:          mapping = unicode::byte::IBM437;          mappingDirectly = false; break;
-        case format::IBM775:          mapping = unicode::byte::IBM775;          mappingDirectly = false; break;
-        case format::IBM850:          mapping = unicode::byte::IBM850;          mappingDirectly = false; break;
-        case format::IBM851:          mapping = unicode::byte::IBM851;          mappingDirectly = false; break;
-        case format::IBM852:          mapping = unicode::byte::IBM852;          mappingDirectly = false; break;
-        case format::IBM855:          mapping = unicode::byte::IBM855;          mappingDirectly = false; break;
-        case format::IBM857:          mapping = unicode::byte::IBM857;          mappingDirectly = false; break;
-        case format::IBM860:          mapping = unicode::byte::IBM860;          mappingDirectly = false; break;
-        case format::IBM861:          mapping = unicode::byte::IBM861;          mappingDirectly = false; break;
-        case format::IBM862:          mapping = unicode::byte::IBM862;          mappingDirectly = false; break;
-        case format::IBM863:          mapping = unicode::byte::IBM863;          mappingDirectly = false; break;
-        case format::IBM865:          mapping = unicode::byte::IBM865;          mappingDirectly = false; break;
-        case format::IBM866:          mapping = unicode::byte::IBM866;          mappingDirectly = false; break;
-        case format::IBM868:          mapping = unicode::byte::IBM868;          mappingDirectly = false; break;
-        case format::IBM869:          mapping = unicode::byte::IBM869;          mappingDirectly = false; break;
-        case format::IBM904:          mapping = unicode::byte::IBM904;          mappingDirectly = false; break;
-        case format::ISO_10367_BOX:   mapping = unicode::byte::ISO_10367_BOX;   mappingDirectly = false; break;
-        case format::ISO_8859_10:     mapping = unicode::byte::ISO_8859_10;     mappingDirectly = false; break;
-        case format::ISO_8859_11:     mapping = unicode::byte::ISO_8859_11;     mappingDirectly = false; break;
-        case format::ISO_8859_13:     mapping = unicode::byte::ISO_8859_13;     mappingDirectly = false; break;
-        case format::ISO_8859_14:     mapping = unicode::byte::ISO_8859_14;     mappingDirectly = false; break;
-        case format::ISO_8859_15:     mapping = unicode::byte::ISO_8859_15;     mappingDirectly = false; break;
-        case format::ISO_8859_16:     mapping = unicode::byte::ISO_8859_16;     mappingDirectly = false; break;
-        case format::ISO_8859_1_1987: mapping = unicode::byte::ISO_8859_1_1987; mappingDirectly = false; break;
-        case format::ISO_8859_2_1987: mapping = unicode::byte::ISO_8859_2_1987; mappingDirectly = false; break;
-        case format::ISO_8859_3_1988: mapping = unicode::byte::ISO_8859_3_1988; mappingDirectly = false; break;
-        case format::ISO_8859_4_1988: mapping = unicode::byte::ISO_8859_4_1988; mappingDirectly = false; break;
-        case format::ISO_8859_5_1988: mapping = unicode::byte::ISO_8859_5_1988; mappingDirectly = false; break;
-        case format::ISO_8859_6_1987: mapping = unicode::byte::ISO_8859_6_1987; mappingDirectly = false; break;
-        case format::ISO_8859_6_E:    mapping = unicode::byte::ISO_8859_6_1987; mappingDirectly = false; break;
-        case format::ISO_8859_6_I:    mapping = unicode::byte::ISO_8859_6_1987; mappingDirectly = false; break;
-        case format::ISO_8859_7_1987: mapping = unicode::byte::ISO_8859_7_1987; mappingDirectly = false; break;
-        case format::ISO_8859_8_1988: mapping = unicode::byte::ISO_8859_8_1988; mappingDirectly = false; break;
-        case format::ISO_8859_8_E:    mapping = unicode::byte::ISO_8859_8_1988; mappingDirectly = false; break;
-        case format::ISO_8859_8_I:    mapping = unicode::byte::ISO_8859_8_1988; mappingDirectly = false; break;
-        case format::ISO_8859_9_1989: mapping = unicode::byte::ISO_8859_9_1989; mappingDirectly = false; break;
-        case format::KOI8_R:          mapping = unicode::byte::KOI8_R;          mappingDirectly = false; break;
-        case format::KOI8_U:          mapping = unicode::byte::KOI8_U;          mappingDirectly = false; break;
-        case format::KZ_1048:         mapping = unicode::byte::KZ_1048;         mappingDirectly = false; break;
-        case format::MACINTOSH:       mapping = unicode::byte::MACINTOSH;       mappingDirectly = false; break;
-        case format::PTCP154:         mapping = unicode::byte::PTCP154;         mappingDirectly = false; break;
-        case format::TIS_620:         mapping = unicode::byte::TIS_620;         mappingDirectly = false; break;
-        case format::WINDOWS_1250:    mapping = unicode::byte::WINDOWS_1250;    mappingDirectly = false; break;
-        case format::WINDOWS_1251:    mapping = unicode::byte::WINDOWS_1251;    mappingDirectly = false; break;
-        case format::WINDOWS_1252:    mapping = unicode::byte::WINDOWS_1252;    mappingDirectly = false; break;
-        case format::WINDOWS_1253:    mapping = unicode::byte::WINDOWS_1253;    mappingDirectly = false; break;
-        case format::WINDOWS_1254:    mapping = unicode::byte::WINDOWS_1254;    mappingDirectly = false; break;
-        case format::WINDOWS_1255:    mapping = unicode::byte::WINDOWS_1255;    mappingDirectly = false; break;
-        case format::WINDOWS_1256:    mapping = unicode::byte::WINDOWS_1256;    mappingDirectly = false; break;
-        case format::WINDOWS_1257:    mapping = unicode::byte::WINDOWS_1257;    mappingDirectly = false; break;
-        case format::WINDOWS_1258:    mapping = unicode::byte::WINDOWS_1258;    mappingDirectly = false; break;
-        case format::WINDOWS_874:     mapping = unicode::byte::WINDOWS_874;     mappingDirectly = false; break;
-
-        case format::IBM00924: mapping = unicode::byte::IBM00924; mappingDirectly = true; break;
-        case format::IBM891: mapping = unicode::byte::IBM891; mappingDirectly = true; break;
-        case format::IBM903: mapping = unicode::byte::IBM903; mappingDirectly = true; break;
-        case format::IEC_P27_1: mapping = unicode::byte::IEC_P27_1; mappingDirectly = true; break;
-        case format::INIS: mapping = unicode::byte::INIS; mappingDirectly = true; break;
-        case format::ISO_11548_1: mapping = unicode::byte::ISO_11548_1; mappingDirectly = true; break;
-        // UPDATE (Lapys) -> Remaining unverified registered byte sets: AMIGA_1251, CSA_Z243_4_1985_GR, IBM_SYMBOLS, LATIN_LAP, T_101_G2, VIDEOTEX_SUPPL and OSD_EBCDIC_DF0x.
-        // UPDATE (Lapys) -> Resolve separate byte repertoires or documented aliases for the ISO_8859_*_WINDOWS_* variants and ISO_8859_SUPP instead of silently inheriting the wrong Latin table.
-        case format::BS_VIEWDATA: mapping = unicode::byte::BS_VIEWDATA; mappingDirectly = true; break;
-        case format::DK_US: mapping = unicode::byte::DK_US; mappingDirectly = true; break;
-        case format::ISO_646_BASIC_1983: mapping = unicode::byte::ISO_646_BASIC_1983; mappingDirectly = true; break;
-        case format::JUS_I_B1_003_MAC: mapping = unicode::byte::JUS_I_B1_003_MAC; mappingDirectly = true; break;
-        case format::JUS_I_B1_003_SERB: mapping = unicode::byte::JUS_I_B1_003_SERB; mappingDirectly = true; break;
-        case format::NATS_DANO_ADD: mapping = unicode::byte::NATS_DANO_ADD; mappingDirectly = true; break;
-        case format::NATS_SEFI_ADD: mapping = unicode::byte::NATS_SEFI_ADD; mappingDirectly = true; break;
-        case format::US_DK: mapping = unicode::byte::US_DK; mappingDirectly = true; break;
-        // UPDATE (Lapys) -> Locate the original X_DIN_66303 registration before assigning its national-use graphic positions.
-        case format::ISO_646_IRV_1983: mapping = unicode::byte::ISO_646_IRV_1983; mappingDirectly = true; break;
-
-        default:;
-      }
-
-      if ((CATEGORY_ASCII == category or format::TSCII == encoding) and (0u != state.decoder.scalars.count and NULL != decodeState)) {
-        state.decoder.characterCount = 1u;
-        return state.decoder.scalars.pending[--state.decoder.scalars.count];
-      }
-
-      if (STRATEGY_FORMAT_BOCU_1 == strategy or STRATEGY_FORMAT_HZ_GB_2312 == strategy or
-          STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-          STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-          STRATEGY_FORMAT_ISO_2022_KR == strategy or STRATEGY_FORMAT_KOI7_SWITCHED == strategy or
-          STRATEGY_FORMAT_SCSU == strategy) {
-        if (NULL == decodeState) state.reset(&state::decoder, encoding);
-        width = next(encoding, character, length, &state);
-        if (width >= state::UNSUPPORTED) return width;
-        return 0u == state.decoder.characterCount ? state::COMMANDED : state.decoder.unicode;
-      }
-
-      // UPDATE (Lapys) -> A default byte grammar does not supply Unicode mappings: complete both directions for every declared format that still reaches this unsupported branch.
-      if (CATEGORY == category and format::TSCII != encoding and NULL == mapping)
-      return state::UNSUPPORTED;
-
-      if (NULL == decodeState)
-        state.reset(&state::decoder, encoding);
-
-      width = next(encoding, character, length, &state);
-
-      if (width >= state::UNSUPPORTED) return width;
-      if (0u == state.decoder.characterCount)  return state::COMMANDED; // ->> BOM/ Shift command, not a Unicode scalar; Retry at the updated offset
-
-      // ->> T.61 and ANSI X3.110 use a prefix byte followed by a Latin base, not a standalone combining-mark character.
-      // UPDATE (Lapys) -> Verify which non-precomposed accent+base combinations are actually assigned in each published T.61/ANSI repertoire before using the sequence-result API for decomposed output.
-      if (STRATEGY_ACCENT_PREFIX == strategy) {
-        ::uint_least32_t value = 0xFFFFu;
-        if (2u == width) {
-          struct unicode::multibyte const* entries = format::T_61_8BIT == encoding ? unicode::multibyte::T_61_8BIT : unicode::multibyte::ANSI_X3_110_1983;
-          ::std::size_t const count = format::T_61_8BIT == encoding ? sizeof unicode::multibyte::T_61_8BIT / sizeof(struct unicode::multibyte) : sizeof unicode::multibyte::ANSI_X3_110_1983 / sizeof(struct unicode::multibyte);
-          ::uint_least32_t const key = (static_cast< ::uint_least32_t>(character[0]) << 8u) | character[1];
-          ::std::size_t begin = 0u, end = count;
-          while (begin < end) {
-            ::std::size_t const middle = begin + (end - begin) / 2u;
-            if (entries[middle].sequence < key) begin = middle + 1u;
-            else end = middle;
-          }
-          if (begin != count and key == entries[begin].sequence) value = entries[begin].scalar;
-        } else value = mapping[character[0]];
-        if (0xFFFFu == value) {
-          state.decoder.characterCount = 0u;
-          state.decoder.invalidCount = width;
-          state.decoder.offset = position;
-          return state::MALFORMED;
-        }
-        return value;
-      }
-
-      // ...
-      if (NULL != mapping) {
-        unsigned char    const byte   = character[0];
-        ::uint_least16_t const unicode = byte >= 128u or mappingDirectly ? mapping[byte - (mappingDirectly ? 0u : 128u)] : byte;
-
-        // ...
-        if (unicode == 0xFFFFu) {
-          state.decoder.characterCount = 0u;
-          state.decoder.invalidCount   = 1u;
-          state.decoder.offset         = position;
-
-          return state::MALFORMED;
-        }
-
-        state.decoder.characterCount = 1u;
-        return unicode;
-      }
-
-      // ->> TSCII multi-scalar byte mappings are collected by the public decode() sequence API.
-      if (format::TSCII == encoding) {
-        unsigned char                 pendingCount = 0u;
-        ::uint_least16_t const *const sequence     = unicode::byte::TSCII[character[0]];
-
-        // ...
-        if (*sequence == 0xFFFFu) {
-          state.decoder.characterCount = 0u;
-          state.decoder.invalidCount   = 1u;
-          state.decoder.offset         = position;
-
-          return state::MALFORMED;
-        }
-
-        for (::std::size_t index = 1u; index != sizeof unicode::byte::TSCII[0] / sizeof unicode::byte::TSCII[0][0]; ++index)
-        pendingCount += 0u != sequence[index];
-
-        if (0u != pendingCount and NULL == decodeState)
-        return state::UNSUPPORTED;
-
-        state.decoder.characterCount = 1u;
-        state.decoder.scalars.count  = pendingCount;
-
-        for (unsigned char index = 0u; index != pendingCount; ++index)
-        state.decoder.scalars.pending[index] = sequence[pendingCount - index];
-
-        return *sequence;
-      }
-
-      if (CATEGORY_ASCII == category or CATEGORY_DOUBLE_94 == category) {
-        struct unicode::multibyte const *entries          = NULL;
-        ::std::size_t                    entriesLength    = 0u;
-        ::uint_least32_t                 pendingScalars[] = {0x000000u};
-        ::uint_least32_t                 unicode           = 0xFFFFFFFFu;
-
-        // ...
-        if (1u == width and 0x80u == character[0] and ((STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) or format::GBK == encoding)) return 0x20ACu;
-        if (1u == width and 0x80u == character[0] and (format::SHIFT_JIS == encoding or format::WINDOWS_31J == encoding)) return 0x0080u;
-        if (1u == width and character[0] >= 0xA1u and character[0] <= 0xDFu and (format::SHIFT_JIS == encoding or format::WINDOWS_31J == encoding)) return 0xFF61u + character[0] - 0xA1u;
-        if (2u == width and 0xA3u == character[0] and 0xA0u == character[1] and format::GBK == encoding) return 0x3000u; // ->> WHATWG compatibility; GB18030's own repertoire maps U+E5E5.
-        if (format::US_ASCII == encoding or (character[0] < 0x80u and width == 1u))
-        return character[0];
-
-        switch (encoding) {
-          case format::BIG5:           entries = unicode::multibyte::BIG5;        entriesLength = sizeof unicode::multibyte::BIG5        / sizeof(struct unicode::multibyte); break;
-          case format::BIG5_HKSCS:     entries = unicode::multibyte::BIG5_HKSCS;  entriesLength = sizeof unicode::multibyte::BIG5_HKSCS  / sizeof(struct unicode::multibyte); break;
-          case format::CP51932:        entries = unicode::multibyte::CP51932;     entriesLength = sizeof unicode::multibyte::CP51932     / sizeof(struct unicode::multibyte); break;
-          case format::EUC_JP:         entries = unicode::multibyte::EUC_JP;      entriesLength = sizeof unicode::multibyte::EUC_JP      / sizeof(struct unicode::multibyte); break;
-          case format::EUC_KR:         entries = unicode::multibyte::EUC_KR;      entriesLength = sizeof unicode::multibyte::EUC_KR      / sizeof(struct unicode::multibyte); break;
-          case format::EUC_TW:         entries = unicode::multibyte::EUC_TW;      entriesLength = sizeof unicode::multibyte::EUC_TW      / sizeof(struct unicode::multibyte); break;
-          case format::GB18030: case format::GB18030_2005: case format::GB18030_2022:        entries = unicode::multibyte::GB18030;     entriesLength = sizeof unicode::multibyte::GB18030     / sizeof(struct unicode::multibyte); break;
-          case format::GB2312:         entries = unicode::multibyte::GB2312;      entriesLength = sizeof unicode::multibyte::GB2312      / sizeof(struct unicode::multibyte); break;
-          case format::GBK:            entries = unicode::multibyte::GBK;         entriesLength = sizeof unicode::multibyte::GBK         / sizeof(struct unicode::multibyte); break;
-          case format::JOHAB:          entries = unicode::multibyte::JOHAB;       entriesLength = sizeof unicode::multibyte::JOHAB       / sizeof(struct unicode::multibyte); break;
-          case format::SHIFT_JIS:      entries = unicode::multibyte::SHIFT_JIS;   entriesLength = sizeof unicode::multibyte::SHIFT_JIS   / sizeof(struct unicode::multibyte); break;
-          case format::WINDOWS_31J:    entries = unicode::multibyte::WINDOWS_31J; entriesLength = sizeof unicode::multibyte::WINDOWS_31J / sizeof(struct unicode::multibyte); break;
-          case format::WINDOWS_949:    entries = unicode::multibyte::WINDOWS_949; entriesLength = sizeof unicode::multibyte::WINDOWS_949 / sizeof(struct unicode::multibyte); break;
-          case format::GB_2312_80:     entries = unicode::multibyte::GB2312;      entriesLength = sizeof unicode::multibyte::GB2312      / sizeof(struct unicode::multibyte); break;
-          case format::JIS_C6226_1978: entries = unicode::multibyte::JIS_C6226_1978; entriesLength = sizeof unicode::multibyte::JIS_C6226_1978 / sizeof(struct unicode::multibyte); break;
-          // UPDATE (Lapys) -> JIS 1983 and JIS X 0212 use the EUC-JP planes; audit variant glyph identities separately from code-point assignments.
-          case format::JIS_C6226_1983: entries = unicode::multibyte::EUC_JP;      entriesLength = sizeof unicode::multibyte::EUC_JP      / sizeof(struct unicode::multibyte); break;
-          case format::JIS_X0212_1990: entries = unicode::multibyte::EUC_JP;      entriesLength = sizeof unicode::multibyte::EUC_JP      / sizeof(struct unicode::multibyte); break;
-          case format::KS_C_5601_1987: entries = unicode::multibyte::EUC_KR;      entriesLength = sizeof unicode::multibyte::EUC_KR      / sizeof(struct unicode::multibyte); break;
-          default:;
-        }
-
-        if ((STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) and width == 4u) {
-          ::std::size_t          beginIndex    = 0u;
-          ::std::size_t          endIndex      = sizeof unicode::gb18030::GB18030 / sizeof(struct unicode::gb18030);
-          ::uint_least32_t const sequenceIndex = (
-            ((static_cast< ::uint_least32_t>(character[0]) - 0x81u) * 10u  * 126u * 10u) +
-            ((static_cast< ::uint_least32_t>(character[1]) - 0x30u) * 126u * 10u) +
-            ((static_cast< ::uint_least32_t>(character[2]) - 0x81u) * 10u) +
-            ((static_cast< ::uint_least32_t>(character[3]) - 0x30u) * 1u)
-          );
-
-          // ...
-          while (beginIndex < endIndex) {
-            ::std::size_t const midpointIndex = beginIndex + (endIndex - beginIndex) / 2u;
-
-            if (sequenceIndex > unicode::gb18030::GB18030[midpointIndex].end) beginIndex = midpointIndex + 1u;
-            else                                                              endIndex   = midpointIndex;
-          }
-
-          if (7457u == sequenceIndex) unicode = 0xE7C7u;
-          else if (beginIndex != sizeof unicode::gb18030::GB18030 / sizeof(struct unicode::gb18030) and sequenceIndex >= unicode::gb18030::GB18030[beginIndex].begin)
-          unicode = (unicode::gb18030::GB18030[beginIndex].scalar + sequenceIndex) - unicode::gb18030::GB18030[beginIndex].begin;
-
-          if (STRATEGY_FORMAT_GB18030_2022 == strategy) {
-            for (::std::size_t index = 0u; index != sizeof unicode::gb18030_revision::FOUR_BYTE / sizeof(struct unicode::gb18030_revision); ++index)
-            if (sequenceIndex == unicode::gb18030_revision::FOUR_BYTE[index].key) {
-              unicode = unicode::gb18030_revision::FOUR_BYTE[index].current;
-              break;
-            }
-          }
-        }
-
-        else if (NULL != entries) {
-          ::std::size_t    beginIndex  = 0u;
-          ::std::size_t    endIndex    = entriesLength;
-          ::uint_least32_t sequenceKey = 0u;
-
-          // ...
-          switch (encoding) {
-            case format::GB_2312_80: case format::JIS_C6226_1978: case format::JIS_C6226_1983: case format::JIS_X0212_1990: case format::KS_C_5601_1987: {
-              if (format::JIS_X0212_1990 == encoding)
-              sequenceKey = 0x8Fu;
-
-              for (::std::size_t index = 0u; index != width; ++index)
-              sequenceKey = (sequenceKey << 8u) | (character[index] + 0x80u);
-            } break;
-
-            default: {
-              for (::std::size_t index = 0u; index != width; ++index)
-              sequenceKey = (sequenceKey << 8u) | character[index];
-            }
-          }
-
-          while (beginIndex < endIndex) {
-            ::std::size_t const midpointIndex = beginIndex + (endIndex - beginIndex) / 2u;
-
-            if (entries[midpointIndex].sequence < sequenceKey) beginIndex = midpointIndex + 1u;
-            else                                               endIndex   = midpointIndex;
-          }
-
-          if (beginIndex != entriesLength and entries[beginIndex].sequence == sequenceKey) {
-            unicode = entries[beginIndex].scalar;
-            if (STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) {
-              for (::std::size_t index = 0u; index != sizeof unicode::gb18030_revision::TWO_BYTE / sizeof(struct unicode::gb18030_revision); ++index)
-              if (sequenceKey == unicode::gb18030_revision::TWO_BYTE[index].key) {
-                unicode = STRATEGY_FORMAT_GB18030_2005 == strategy ? unicode::gb18030_revision::TWO_BYTE[index].previous : unicode::gb18030_revision::TWO_BYTE[index].current;
-                break;
-              }
-            }
-
-            // ->> GNU iconv reports exactly four Big5-HKSCS byte pairs with two-scalar Unicode output.
-            if (format::BIG5_HKSCS == encoding) {
-              // ->> Yields U+00CA followed by U+0304 (combining macron) or U+030C (combining caron)
-              if (0x00008862u == sequenceKey) pendingScalars[0] = 0x000304u;
-              if (0x00008864u == sequenceKey) pendingScalars[0] = 0x00030Cu;
-
-              // ... ->> Yields U+00EA followed by the same respective combining marks
-              if (0x000088A3u == sequenceKey) pendingScalars[0] = 0x000304u;
-              if (0x000088A5u == sequenceKey) pendingScalars[0] = 0x00030Cu;
-            }
-          }
-        }
-
-        // ->> Shift_JIS Windows EUDC: 0xF040–0xF9FC, excluding invalid trailing bytes.
-        if (0xFFFFFFFFu == unicode and 2u == width and (format::SHIFT_JIS == encoding or format::WINDOWS_31J == encoding)) {
-          if (character[0] >= 0xF0u and character[0] <= 0xF9u) {
-            ::uint_least32_t const pointer = (static_cast< ::uint_least32_t>(character[0]) - 0xC1u) * 188u + (static_cast< ::uint_least32_t>(character[1]) - (character[1] < 0x7Fu ? 0x40u : 0x41u));
-            if (pointer >= 8836u and pointer <= 10715u) unicode = 0xE000u + pointer - 8836u;
-          }
-        }
-
-        // ...
-        if (unicode == 0xFFFFFFFFu) {
-          state.decoder.characterCount = 0u;
-          state.decoder.invalidCount   = width;
-          state.decoder.offset         = position;
-
-          return state::MALFORMED;
-        }
-
-        if (0x000000u != pendingScalars[0]) {
-          if (NULL == decodeState) {
-            state.decoder.characterCount = 0u;
-            state.decoder.offset         = position;
-
-            return state::UNSUPPORTED;
-          }
-
-          state.decoder.scalars.count      = 1u;
-          state.decoder.scalars.pending[0] = pendingScalars[0];
-        }
-
-        return unicode;
-      }
-
-      switch (strategy) {
-        case STRATEGY_FORMAT_CESU_8: case STRATEGY_FORMAT_UTF_8: {
-          union {
-            ::uint_least16_t         unicode; // ->> UTF-8 decoded three-byte scalars
-            union state::utf16_state units;  // ->> CESU-8 decoded surrogates
-          };
-
-          // ...
-          if (width == 1u) return character[0];
-          if (width == 2u) return ((character[0] & 0x1Fu) << 6u) | ((character[1] & 0x3Fu) << 0u);
-
-          unicode = ((character[0] & 0x0Fu) << 12u) | ((character[1] & 0x3Fu) << 6u) | ((character[2] & 0x3Fu) << 0u);
-
-          if (width == 3u) return unicode;
-          if (width == 4u) return ((static_cast< ::uint_least32_t>(character[0] & 0x07u)) << 18u) | ((static_cast< ::uint_least32_t>(character[1] & 0x3Fu)) << 12u) | ((static_cast< ::uint_least32_t>(character[2]) & 0x3Fu) << 6u) | ((static_cast< ::uint_least32_t>(character[3]) & 0x3Fu) << 0u);
-
-          units.surrogate.high = unicode; // ->> C++17+ standard
-          units.surrogate.low  = ((character[3] & 0x0Fu) << 12u) | ((character[4] & 0x3Fu) << 6u) | ((character[5] & 0x3Fu) << 0u);
-
-          return ((static_cast< ::uint_least32_t>(units.surrogate.high) - 0xD800u) << 10u) + ((static_cast< ::uint_least32_t>(units.surrogate.low) - 0xDC00u) << 0u) + 0x10000u;
-        } break;
-
-        // UPDATE (Lapys) -> Enforce the remaining historical repertoire restrictions for ISO_10646_J_1 and IBM Unicode variants; UCS-Basic and Unicode-Latin1 are restricted below.
-        case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: {
-          union state::utf16_state const units = {
-            static_cast< ::uint_least16_t>(ENDIAN_BIG == state.endianness ? (character[0] << 8u) | (character[1] << 0u) : (character[0] << 0u) | (character[1] << 8u)),
-            static_cast< ::uint_least16_t>(4u == width ? (ENDIAN_BIG == state.endianness ? (character[2] << 8u) | (character[3] << 0u) : (character[2] << 0u) | (character[3] << 8u)) : 0)
-          };
-
-          // ...
-          if (width == 2u) {
-            // ->> IANA's UCS-Basic and Unicode-Latin1 are explicit subsets of UCS-2.
-            if ((format::ISO_10646_UCS_BASIC == encoding and units.surrogate.high > 0x007Fu) or
-                (format::ISO_10646_UNICODE_LATIN1 == encoding and units.surrogate.high > 0x00FFu))
-              return state::UNSUPPORTED;
-            return units.surrogate.high;
-          }
-
-          state.decoder.utf16 = units;
-          return ((static_cast< ::uint_least32_t>(units.surrogate.high) - 0xD800u) << 10u) + ((static_cast< ::uint_least32_t>(units.surrogate.low) - 0xDC00u) << 0u) + 0x10000u;
-        } break;
-
-        case STRATEGY_FORMAT_UCS_4: case STRATEGY_FORMAT_UTF_32: case STRATEGY_FORMAT_UTF_32BE: case STRATEGY_FORMAT_UTF_32LE: {
-          return ENDIAN_BIG == state.endianness
-          ? (static_cast< ::uint_least32_t>(character[0]) << 24u) | (static_cast< ::uint_least32_t>(character[1]) << 16u) | (static_cast< ::uint_least32_t>(character[2]) << 8u)  | (static_cast< ::uint_least32_t>(character[3]) << 0u)
-          : (static_cast< ::uint_least32_t>(character[0]) << 0u)  | (static_cast< ::uint_least32_t>(character[1]) << 8u)  | (static_cast< ::uint_least32_t>(character[2]) << 16u) | (static_cast< ::uint_least32_t>(character[3]) << 24u);
-        } break;
-
-        case STRATEGY_FORMAT_UTF_7:
-        case STRATEGY_FORMAT_UTF_7_IMAP: {
-          if ((width == 1u) or (width == 2u and character[1] == '-')) return character[0];
-          if (state.decoder.characterCount > 1u and NULL == decodeState)     return state::UNSUPPORTED;
-
-          state.decoder.offset              = position;
-          state.decoder.utf7.bitCount     = 0u;
-          state.decoder.utf7.bitBuffer    = 0u;
-          state.decoder.utf7.byteCount    = width;
-          state.decoder.utf7.offset       = 1u;
-          state.decoder.utf7.pendingCount = state.decoder.characterCount;
-
-          return utf7::shifted(character, encoding, &state);
-        } break;
-
-        default:;
-      }
-
-      state.endianness = endianness;
-      return state::UNSUPPORTED;
-    }
-  };
-
-  struct state cursor;
-  ::std::size_t count = 0u;
-  ::std::size_t result = 0u;
-  ::std::size_t const length = byteLength;
-
-  if (NULL != decodeState) cursor = *decodeState;
-  else cursor.reset(&state::decoder, encoding);
-
-  result = scalar_decoder::one(character, encoding, length, &cursor);
-  if (state::COMMANDED == result) {
-    if (NULL != scalars and NULL != decodeState) *decodeState = cursor;
-    return 0u;
-  }
-  if (result >= state::UNSUPPORTED) {
-    if (NULL != scalars and NULL != decodeState) *decodeState = cursor;
-    return result;
-  }
-
-  if (NULL != scalars) scalars[count] = static_cast< ::uint_least32_t>(result);
-  ++count;
-
-  // --> TSCII and Big5-HKSCS may map one encoded character to multiple scalars.
-  if (format::TSCII == encoding or format::BIG5_HKSCS == encoding) {
-    while (0u != cursor.decoder.scalars.count) {
-      ::uint_least32_t const unicode = cursor.decoder.scalars.pending[--cursor.decoder.scalars.count];
-      if (NULL != scalars) scalars[count] = unicode;
-      ++count;
-    }
-  }
-
-  // --> One Base64-shifted UTF-7 run may contain multiple UTF-16 code points.
-  if (format::UTF_7 == encoding or format::UTF_7_IMAP == encoding) {
-    while (0u != cursor.decoder.utf7.pendingCount) {
-      result = scalar_decoder::one(character, encoding, length, &cursor);
-      if (result >= state::UNSUPPORTED) return result;
-      if (NULL != scalars) scalars[count] = static_cast< ::uint_least32_t>(result);
-      ++count;
-    }
-  }
-
-  cursor.decoder.characterCount = count;
-  if (NULL != scalars and NULL != decodeState) *decodeState = cursor;
-  return count;
+                       nul   (enum format::encoding, unsigned char[], ::std::size_t)                                                                      /* noexcept */;
+
+  static ::std::size_t bytelength(enum format::encoding, unsigned char const[],                                    struct state*) /* noexcept */,
+                       decode    (enum format::encoding, unsigned char const[], ::std::size_t, ::uint_least32_t[], struct state*) /* noexcept */,
+                       length    (enum format::encoding, unsigned char const[], enum policy,                       struct state*) /* noexcept */,
+                       next      (enum format::encoding, unsigned char const[], ::std::size_t,                     struct state*) /* noexcept */;
 }
 
 extern "C" ::std::size_t nul(enum format::encoding const encoding, unsigned char nul[], ::std::size_t const capacity = 0u) /* noexcept */ {
@@ -1289,9 +612,6 @@ extern "C" ::std::size_t nul(enum format::encoding const encoding, unsigned char
     default:                                                                                                               return                                            (void) (NULL != nul ? ::std::memset(nul, 0x00u, 1u)           : NULL), 1u;
   }
 }
-
-// ->> Stateful wire parser. Its local state is committed only after a complete, valid sequence.
-// ->> Stateful parsers are transactional: incomplete or invalid commands do not advance the stream.
 
 extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned char const text[], ::std::size_t const textLength = 0u, struct state* const nextState = NULL) /* noexcept */ {
   typedef struct state nostate;
@@ -1312,323 +632,8 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
   );
 
   // ...
-  if (length >= state::UNSUPPORTED) return length;
-  // UPDATE (Lapys) -> Check full stateful repertoire coverage through decoder and encoder separately; a format strategy alone does not establish a reversible mapping.
-  if (STRATEGY_FORMAT_BOCU_1 == strategy or STRATEGY_FORMAT_HZ_GB_2312 == strategy or
-      STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-      STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-      STRATEGY_FORMAT_ISO_2022_KR == strategy or STRATEGY_FORMAT_KOI7_SWITCHED == strategy or
-      STRATEGY_FORMAT_SCSU == strategy) {
-    if (NULL == nextState or false == state.decoder.stateful) state.reset(&state::decoder, encoding);
-    #if CHAR_BIT == 8
-      ::std::size_t result = 0u;
-      {
-        struct state::bocu1_state bocu1 = {};
-        struct state::iso2022_state iso2022 = {};
-        struct state::scsu_state scsu = {};
-        unsigned char nextStatus = state.status;
-
-        if (STRATEGY_FORMAT_BOCU_1 == strategy) bocu1 = state.decoder.bocu1;
-        else if (STRATEGY_FORMAT_SCSU == strategy) scsu = state.decoder.scsu;
-        else if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-                 STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-                 STRATEGY_FORMAT_ISO_2022_KR == strategy) iso2022 = state.decoder.iso2022;
-        ::uint_least32_t unicode = 0u;
-        ::std::size_t width = 1u;
-        bool producesCharacter = true;
-        struct unicode::multibyte const* entries = NULL;
-        ::std::size_t entryCount = 0u;
-        ::uint_least32_t key = 0u;
-
-        do {
-          // UPDATE (Lapys) -> If decoding is extended to arbitrary stream chunking, retain incomplete escape/lead sequences for the next chunk instead of classifying every partial sequence as malformed.
-          if (0u == length) { result = state::MALFORMED; break; }
-
-          if (STRATEGY_FORMAT_BOCU_1 == strategy) {
-            enum { TRAILS = 243, POSITIVE_2 = 63 + 43 * TRAILS, NEGATIVE_2 = -64 - 43 * TRAILS,
-                   POSITIVE_3 = POSITIVE_2 + 3 * TRAILS * TRAILS, NEGATIVE_3 = NEGATIVE_2 - 3 * TRAILS * TRAILS };
-            static unsigned char const special[] = {0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x19u, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu};
-            ::int_least32_t difference = 0;
-            unsigned char const lead = text[0];
-            unsigned trails = 0u;
-
-            if (lead <= 0x20u) {
-              unicode = lead;
-              if (0x20u != lead) bocu1.previous = 0x40u;
-            } else if (0xFFu == lead) {
-              bocu1.previous = 0x40u;
-              producesCharacter = false;
-            } else {
-              if (lead >= 0x50u and lead <= 0xCFu) difference = static_cast< ::int_least32_t>(lead) - 0x90;
-              else if (lead >= 0xD0u and lead <= 0xFAu) { trails = 1u; difference = (lead - 0xD0) * TRAILS + 64; }
-              else if (lead >= 0xFBu and lead <= 0xFDu) { trails = 2u; difference = (lead - 0xFB) * TRAILS * TRAILS + POSITIVE_2 + 1; }
-              else if (0xFEu == lead) { trails = 3u; difference = POSITIVE_3 + 1; }
-              else if (lead >= 0x25u and lead <= 0x4Fu) { trails = 1u; difference = (lead - 0x50) * TRAILS - 64; }
-              else if (lead >= 0x22u and lead <= 0x24u) { trails = 2u; difference = (lead - 0x25) * TRAILS * TRAILS + NEGATIVE_2; }
-              else if (0x21u == lead) { trails = 3u; difference = NEGATIVE_3 - TRAILS * TRAILS * TRAILS; }
-              else { result = state::MALFORMED; break; }
-
-              if (length < 1u + trails) { result = state::MALFORMED; break; }
-              for (unsigned index = 0u; index != trails; ++index) {
-                ::int_least32_t trail = -1;
-                unsigned char const byte = text[index + 1u];
-                if (byte >= 0x21u) trail = byte - 0x0Du;
-                else for (unsigned position = 0u; position != sizeof special; ++position)
-                  if (special[position] == byte) { trail = static_cast< ::int_least32_t>(position); break; }
-                if (trail < 0 or trail >= TRAILS) { result = state::MALFORMED; break; }
-                difference += trail * (index + 1u == trails ? 1 : index + 2u == trails ? TRAILS : TRAILS * TRAILS);
-              }
-              if (result >= state::UNSUPPORTED) break;
-              width += trails;
-              ::int_least32_t const candidate = static_cast< ::int_least32_t>(bocu1.previous) + difference;
-              if (candidate < 0 or candidate > 0x10FFFF or (candidate >= 0xD800 and candidate <= 0xDFFF)) { result = state::MALFORMED; break; }
-              unicode = static_cast< ::uint_least32_t>(candidate);
-              if (unicode >= 0x3040u and unicode <= 0x309Fu) bocu1.previous = 0x3070u;
-              else if (unicode >= 0x4E00u and unicode <= 0x9FA5u) bocu1.previous = 0x4E00u + static_cast< ::uint_least32_t>(-NEGATIVE_2);
-              else if (unicode >= 0xAC00u and unicode <= 0xD7A3u) bocu1.previous = (0xAC00u + 0xD7A3u) / 2u;
-              else bocu1.previous = (unicode & ~static_cast< ::uint_least32_t>(0x7Fu)) + 0x40u;
-            }
-          }
-          // UPDATE (Lapys) -> Complete an SCSU command-by-command repertoire audit (quoted characters, dynamic-window definitions, Unicode mode, supplementary planes) including every valid window index.
-          else if (STRATEGY_FORMAT_SCSU == strategy) {
-            static ::uint_least32_t const staticWindows[] = {0x0000u, 0x0080u, 0x0100u, 0x0300u, 0x2000u, 0x2080u, 0x2100u, 0x3000u};
-            unsigned char const command = text[0];
-            bool const unicodeMode = 0u != (nextStatus & state::SCSU_UNICODE);
-            bool defineWindow = false;
-            bool extended = false;
-            unsigned window = 0u;
-
-            if (unicodeMode) {
-              if (command >= 0xE0u and command <= 0xE7u) {
-                window = command - 0xE0u;
-                scsu.index = static_cast<unsigned char>(window);
-                nextStatus &= static_cast<unsigned char>(state::STATUS_MASK ^ state::SCSU_UNICODE);
-                producesCharacter = false;
-              } else if (command >= 0xE8u and command <= 0xEFu) {
-                window = command - 0xE8u; width = 2u; defineWindow = true;
-              } else if (0xF1u == command) { width = 3u; extended = true; }
-              else if (0xF0u == command) { width = 3u; if (length >= width) unicode = (static_cast< ::uint_least32_t>(text[1]) << 8u) | text[2]; }
-              else if (0xF2u == command) { result = state::MALFORMED; break; }
-              else {
-                width = 2u;
-                if (length >= width) unicode = (static_cast< ::uint_least32_t>(command) << 8u) | text[1];
-                if (unicode >= 0xD800u and unicode <= 0xDBFFu) {
-                  width = 4u;
-                  if (length >= width) {
-                    ::uint_least32_t const low = (static_cast< ::uint_least32_t>(text[2]) << 8u) | text[3];
-                    if (low < 0xDC00u or low > 0xDFFFu) { result = state::MALFORMED; break; }
-                    unicode = 0x10000u + ((unicode - 0xD800u) << 10u) + (low - 0xDC00u);
-                  }
-                }
-              }
-            } else {
-              if (command == 0u or command == 0x09u or command == 0x0Au or command == 0x0Du or (command >= 0x20u and command <= 0x7Fu)) unicode = command;
-              else if (command >= 0x80u) unicode = scsu.windows[scsu.index] + command - 0x80u;
-              else if (command >= 0x01u and command <= 0x08u) {
-                width = 2u;
-                if (length >= width) unicode = text[1] >= 0x80u ? scsu.windows[command - 1u] + text[1] - 0x80u : staticWindows[command - 1u] + text[1];
-              } else if (command == 0x0Bu) { width = 3u; extended = true; }
-              else if (command == 0x0Eu) { width = 3u; if (length >= width) unicode = (static_cast< ::uint_least32_t>(text[1]) << 8u) | text[2]; }
-              else if (command == 0x0Fu) { producesCharacter = false; nextStatus |= state::SCSU_UNICODE; }
-              else if (command >= 0x10u and command <= 0x17u) {
-                producesCharacter = false; scsu.index = static_cast<unsigned char>(command - 0x10u);
-              } else if (command >= 0x18u and command <= 0x1Fu) {
-                width = 2u; defineWindow = true; window = command - 0x18u;
-              } else { result = state::MALFORMED; break; }
-            }
-
-            if (length < width) { result = state::MALFORMED; break; }
-            if (defineWindow) {
-              unsigned char const index = text[1];
-              ::uint_least32_t offset = 0u;
-              if (index >= 0x01u and index <= 0x67u) offset = static_cast< ::uint_least32_t>(index) * 0x80u;
-              else if (index >= 0x68u and index <= 0xA7u) offset = static_cast< ::uint_least32_t>(index) * 0x80u + 0xAC00u;
-              else if (index >= 0xF9u) {
-                static ::uint_least32_t const special[] = {0x00C0u, 0x0250u, 0x0370u, 0x0530u, 0x3040u, 0x30A0u, 0xFF60u};
-                offset = special[index - 0xF9u];
-              } else { result = state::MALFORMED; break; }
-              scsu.windows[window] = offset;
-              scsu.index = static_cast<unsigned char>(window);
-              nextStatus &= static_cast<unsigned char>(state::STATUS_MASK ^ state::SCSU_UNICODE);
-              producesCharacter = false;
-            }
-            if (extended) {
-              unsigned const header = text[1];
-              window = header >> 5u;
-              scsu.windows[window] = 0x10000u + (((header & 0x1Fu) << 8u) | text[2]) * 0x80u;
-              scsu.index = static_cast<unsigned char>(window);
-              nextStatus &= static_cast<unsigned char>(state::STATUS_MASK ^ state::SCSU_UNICODE);
-              producesCharacter = false;
-            }
-            if (producesCharacter and unicode >= 0xD800u and unicode <= 0xDFFFu) { result = state::MALFORMED; break; }
-          }
-          else {
-            unsigned char const lead = text[0];
-            bool const shifted = 0u != (nextStatus & state::ISO_2022_SHIFTED);
-            unsigned char designation = 0u;
-            bool pair = false;
-
-            if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-                STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-                STRATEGY_FORMAT_ISO_2022_KR == strategy) designation = iso2022.designations[0];
-
-            if (STRATEGY_FORMAT_HZ_GB_2312 == strategy) {
-              if ('~' == lead) {
-                if (length < 2u) { result = state::MALFORMED; break; }
-                width = 2u;
-                if ('{' == text[1]) { nextStatus |= state::ISO_2022_SHIFTED; producesCharacter = false; }
-                else if ('}' == text[1]) { nextStatus &= static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED); producesCharacter = false; }
-                else if ('~' == text[1]) unicode = '~';
-                else if ('\n' == text[1]) producesCharacter = false;
-                else if ('\r' == text[1] and length >= 3u and '\n' == text[2]) { width = 3u; producesCharacter = false; }
-                else { result = state::MALFORMED; break; }
-              } else if (shifted) { pair = true; entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
-              else if (lead < 0x80u) unicode = lead;
-              else { result = state::MALFORMED; break; }
-            }
-            else if (STRATEGY_FORMAT_KOI7_SWITCHED == strategy) {
-              if (0x0Eu == lead or 0x0Fu == lead) {
-                nextStatus = 0x0Eu == lead ? nextStatus | state::ISO_2022_SHIFTED : nextStatus & static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED);
-                producesCharacter = false;
-              } else if (lead >= 0x80u) { result = state::MALFORMED; break; }
-              else if (shifted and lead >= 0x20u) {
-                ::uint_least16_t const candidate = unicode::byte::KOI8_R[lead];
-                if (candidate == 0xFFFFu) { result = state::MALFORMED; break; }
-                unicode = candidate;
-              } else unicode = lead;
-            }
-            // UPDATE (Lapys) -> Extend ISO-2022 variant-specific escape designations and graphic sets (notably CP50220/JIS_ENCODING/CN-EXT), validating each against its registered repertoire.
-            else if (0x1Bu == lead) {
-              if (length < 3u) { result = state::MALFORMED; break; }
-              producesCharacter = false;
-              width = 3u;
-              if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-                if ('(' == text[1]) {
-                  if ('B' == text[2]) designation = 0u;
-                  else if ('J' == text[2]) designation = 6u;
-                  else if ('I' == text[2] and format::CP50220 == encoding) designation = 5u;
-                  else { result = state::MALFORMED; break; }
-                  iso2022.designations[0] = designation;
-                } else if ('$' == text[1]) {
-                  if ('@' == text[2]) designation = 7u; // ->> JIS C 6226:1978
-                  else if ('B' == text[2]) designation = 1u; // ->> JIS X 0208:1983
-                  else if ('A' == text[2] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) designation = 3u;
-                  else if ('(' == text[2] and length >= 4u and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-                    width = 4u;
-                    if ('D' == text[3]) designation = 2u;
-                    else if ('C' == text[3]) designation = 4u;
-                    else { result = state::MALFORMED; break; }
-                  } else { result = state::MALFORMED; break; }
-                  iso2022.designations[0] = designation;
-                } else if ('.' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-                  if ('A' != text[2] and 'F' != text[2]) { result = state::MALFORMED; break; }
-                  iso2022.designations[2] = text[2];
-                } else if ('N' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy and 0u != iso2022.designations[2]) {
-                  if (text[2] < 0x20u or text[2] > 0x7Fu) { result = state::MALFORMED; break; }
-                  producesCharacter = true;
-                  if ('A' == iso2022.designations[2]) unicode = 0x80u + text[2];
-                  else unicode = unicode::byte::ISO_8859_7_1987[text[2]];
-                  if (0xFFFFu == unicode) { result = state::MALFORMED; break; }
-                } else { result = state::MALFORMED; break; }
-              } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) {
-                if (length < 4u or '$' != text[1] or ')' != text[2] or 'C' != text[3]) { result = state::MALFORMED; break; }
-                iso2022.designations[1] = 'C'; width = 4u;
-              } else {
-                if ('N' == text[1] or 'O' == text[1]) {
-                  if (length < 4u) { result = state::MALFORMED; break; }
-                  designation = 'N' == text[1] ? iso2022.designations[2] : iso2022.designations[3];
-                  if (0u == designation) { result = state::MALFORMED; break; }
-                  if (text[2] < 0x21u or text[2] > 0x7Eu or text[3] < 0x21u or text[3] > 0x7Eu) { result = state::MALFORMED; break; }
-                  pair = true; width = 4u; producesCharacter = true;
-                } else {
-                  if (length < 4u or '$' != text[1]) { result = state::MALFORMED; break; }
-                  width = 4u;
-                  if (')' == text[2] and ('A' == text[3] or 'G' == text[3] or (STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and 'E' == text[3]))) iso2022.designations[1] = text[3];
-                  else if ('*' == text[2] and 'H' == text[3]) iso2022.designations[2] = text[3];
-                  else if ('+' == text[2] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and text[3] >= 'I' and text[3] <= 'M') iso2022.designations[3] = text[3];
-                  else { result = state::MALFORMED; break; }
-                }
-              }
-            } else if (0x0Eu == lead or 0x0Fu == lead) {
-              if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) { result = state::MALFORMED; break; }
-              if (0x0Eu == lead and 0u == iso2022.designations[1]) { result = state::MALFORMED; break; }
-              nextStatus = 0x0Eu == lead ? nextStatus | state::ISO_2022_SHIFTED : nextStatus & static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED);
-              producesCharacter = false;
-            } else if (lead >= 0x80u) { result = state::MALFORMED; break; }
-            else if (lead < 0x20u or 0x7Fu == lead) unicode = lead;
-            else if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-              if (0u == designation) unicode = lead;
-              else if (6u == designation) unicode = '\\' == lead ? 0x00A5u : '~' == lead ? 0x203Eu : lead;
-              else if (5u == designation) {
-                if (lead < 0x21u or lead > 0x5Fu) { result = state::MALFORMED; break; }
-                unicode = 0xFF61u + lead - 0x21u;
-              } else pair = true;
-            } else if (shifted) {
-              if (0u == iso2022.designations[1]) { result = state::MALFORMED; break; }
-              designation = iso2022.designations[1]; pair = true;
-            } else unicode = lead;
-
-            if (pair) {
-              unsigned char const first = width == 4u ? text[2] : text[0];
-              unsigned char const second = width == 4u ? text[3] : (length >= 2u ? text[1] : 0u);
-              if (width != 4u) width = 2u;
-              if (length < width or first < 0x21u or first > 0x7Eu or second < 0x21u or second > 0x7Eu) { result = state::MALFORMED; break; }
-              key = (static_cast< ::uint_least32_t>(first + 0x80u) << 8u) | (second + 0x80u);
-              if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-                if (1u == designation or 2u == designation or 7u == designation) {
-                  entries = 7u == designation ? unicode::multibyte::JIS_C6226_1978 : unicode::multibyte::EUC_JP;
-                  entryCount = 7u == designation ? sizeof unicode::multibyte::JIS_C6226_1978 / sizeof(struct unicode::multibyte) : sizeof unicode::multibyte::EUC_JP / sizeof(struct unicode::multibyte);
-                  if (2u == designation) key |= 0x8F0000u;
-                } else if (3u == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
-                else if (4u == designation) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
-                else { result = state::MALFORMED; break; }
-              } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
-              else if (STRATEGY_FORMAT_HZ_GB_2312 == strategy or 'A' == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
-              else if ('E' == designation) { entries = unicode::multibyte::ISO_2022_CN_E; entryCount = sizeof unicode::multibyte::ISO_2022_CN_E / sizeof(struct unicode::multibyte); }
-              else {
-                entries = unicode::multibyte::EUC_TW; entryCount = sizeof unicode::multibyte::EUC_TW / sizeof(struct unicode::multibyte);
-                unsigned plane = 0u;
-                if ('G' == designation) plane = 1u;
-                else if ('H' == designation) plane = 2u;
-                else if (designation >= 'I' and designation <= 'M') plane = 3u + designation - 'I';
-                else { result = state::MALFORMED; break; }
-                if (plane >= 2u) key |= 0x8E000000u | ((0xA0u + plane) << 16u);
-              }
-              ::std::size_t beginIndex = 0u, endIndex = entryCount;
-              while (beginIndex < endIndex) {
-                ::std::size_t const midpoint = beginIndex + (endIndex - beginIndex) / 2u;
-                if (entries[midpoint].sequence < key) beginIndex = midpoint + 1u;
-                else endIndex = midpoint;
-              }
-              if (beginIndex == entryCount or entries[beginIndex].sequence != key) { result = state::MALFORMED; break; }
-              unicode = entries[beginIndex].scalar;
-            }
-          }
-
-          // UPDATE (Lapys) -> Preserve valid stateful control sequences even when a subsequent scalar is unassigned; distinguish invalid grammar from a valid but unmapped graphic.
-          if (STRATEGY_FORMAT_BOCU_1 == strategy) state.decoder.bocu1 = bocu1;
-          else if (STRATEGY_FORMAT_SCSU == strategy) state.decoder.scsu = scsu;
-          else if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-                   STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-                   STRATEGY_FORMAT_ISO_2022_KR == strategy) state.decoder.iso2022 = iso2022;
-          state.status = static_cast<unsigned char>(nextStatus & state::STATUS_MASK);
-          state.decoder.unicode = unicode;
-          state.decoder.characterCount = producesCharacter ? 1u : 0u;
-          state.decoder.invalidCount = 0u;
-          state.decoder.offset += width;
-          result = width;
-        } while (false);
-      }
-      if (result >= state::UNSUPPORTED) {
-        state.decoder.characterCount = 0u;
-        state.decoder.invalidCount = 1u; // ->> Preserve subsequent bytes for resynchronisation.
-      }
-      return result;
-    #else
-      return state::UNSUPPORTED;
-    #endif
-  }
-  if (0u     == length)             return state::MALFORMED;
+  if (length >= state::UNSUPPORTED - 0u)
+  return length;
 
   #if CHAR_BIT != 8
     if (
@@ -1639,6 +644,337 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
     ) return state::UNSUPPORTED; // ->> Native code units carry one wire octet each
   #endif
 
+  if (
+    // UPDATE (Lapys) -> Check full stateful repertoire coverage through decoder and encoder separately; a format strategy alone does not establish a reversible mapping
+    STRATEGY_FORMAT_BOCU_1      == strategy or STRATEGY_FORMAT_HZ_GB_2312      == strategy or
+    STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
+    STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2   == strategy or
+    STRATEGY_FORMAT_ISO_2022_KR == strategy or STRATEGY_FORMAT_KOI7_SWITCHED   == strategy or
+    STRATEGY_FORMAT_SCSU        == strategy
+  ) {
+    /* CONTINUE */
+    if (NULL == nextState or not state.decoder.stateful)
+    state.reset(&state::decoder, encoding);
+
+    ::std::size_t result = 0u;
+    {
+      // struct state::codec_state /* final */ {
+      //   union {
+      //     struct state::bocu1    bocu1;   // ->> Decoder; Encoder
+      //     struct state::iso2022  iso2022; // ->> Decoder; Encoder
+      //     struct state::unicode  scalars; // ->> Decoder
+      //     struct state::scsu     scsu;    // ->> Decoder; Encoder
+      //     struct state::utf7     utf7;    // ->> Decoder; Encoder
+      //     union  state::utf16    utf16;   // ->> Decoder
+      //   };
+      // };
+      struct state::bocu1   bocu1      = {};
+      struct state::iso2022 iso2022    = {};
+      struct state::scsu    scsu       = {};
+      unsigned char         nextStatus = state.status;
+
+      if (STRATEGY_FORMAT_BOCU_1 == strategy) bocu1 = state.decoder.bocu1;
+      else if (STRATEGY_FORMAT_SCSU == strategy) scsu = state.decoder.scsu;
+      else if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
+               STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
+               STRATEGY_FORMAT_ISO_2022_KR == strategy) iso2022 = state.decoder.iso2022;
+      ::uint_least32_t unicode = 0u;
+      ::std::size_t width = 1u;
+      bool producesCharacter = true;
+      struct unicode::multibyte const* entries = NULL;
+      ::std::size_t entryCount = 0u;
+      ::uint_least32_t key = 0u;
+
+      do {
+        // UPDATE (Lapys) -> If decoding is extended to arbitrary stream chunking, retain incomplete escape/lead sequences for the next chunk instead of classifying every partial sequence as malformed.
+        if (0u == length) { result = state::MALFORMED; break; }
+
+        if (STRATEGY_FORMAT_BOCU_1 == strategy) {
+          enum { TRAILS = 243, POSITIVE_2 = 63 + 43 * TRAILS, NEGATIVE_2 = -64 - 43 * TRAILS,
+                 POSITIVE_3 = POSITIVE_2 + 3 * TRAILS * TRAILS, NEGATIVE_3 = NEGATIVE_2 - 3 * TRAILS * TRAILS };
+          static unsigned char const special[] = {0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x19u, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu};
+          ::int_least32_t difference = 0;
+          unsigned char const lead = text[0];
+          unsigned trails = 0u;
+
+          if (lead <= 0x20u) {
+            unicode = lead;
+            if (0x20u != lead) bocu1.previous = 0x40u;
+          } else if (0xFFu == lead) {
+            bocu1.previous = 0x40u;
+            producesCharacter = false;
+          } else {
+            if (lead >= 0x50u and lead <= 0xCFu) difference = static_cast< ::int_least32_t>(lead) - 0x90;
+            else if (lead >= 0xD0u and lead <= 0xFAu) { trails = 1u; difference = (lead - 0xD0) * TRAILS + 64; }
+            else if (lead >= 0xFBu and lead <= 0xFDu) { trails = 2u; difference = (lead - 0xFB) * TRAILS * TRAILS + POSITIVE_2 + 1; }
+            else if (0xFEu == lead) { trails = 3u; difference = POSITIVE_3 + 1; }
+            else if (lead >= 0x25u and lead <= 0x4Fu) { trails = 1u; difference = (lead - 0x50) * TRAILS - 64; }
+            else if (lead >= 0x22u and lead <= 0x24u) { trails = 2u; difference = (lead - 0x25) * TRAILS * TRAILS + NEGATIVE_2; }
+            else if (0x21u == lead) { trails = 3u; difference = NEGATIVE_3 - TRAILS * TRAILS * TRAILS; }
+            else { result = state::MALFORMED; break; }
+
+            if (length < 1u + trails) { result = state::MALFORMED; break; }
+            for (unsigned index = 0u; index != trails; ++index) {
+              ::int_least32_t trail = -1;
+              unsigned char const byte = text[index + 1u];
+              if (byte >= 0x21u) trail = byte - 0x0Du;
+              else for (unsigned position = 0u; position != sizeof special; ++position)
+                if (special[position] == byte) { trail = static_cast< ::int_least32_t>(position); break; }
+              if (trail < 0 or trail >= TRAILS) { result = state::MALFORMED; break; }
+              difference += trail * (index + 1u == trails ? 1 : index + 2u == trails ? TRAILS : TRAILS * TRAILS);
+            }
+            if (result >= state::UNSUPPORTED) break;
+            width += trails;
+            ::int_least32_t const candidate = static_cast< ::int_least32_t>(bocu1.previous) + difference;
+            if (candidate < 0 or candidate > 0x10FFFF or (candidate >= 0xD800 and candidate <= 0xDFFF)) { result = state::MALFORMED; break; }
+            unicode = static_cast< ::uint_least32_t>(candidate);
+            if (unicode >= 0x3040u and unicode <= 0x309Fu) bocu1.previous = 0x3070u;
+            else if (unicode >= 0x4E00u and unicode <= 0x9FA5u) bocu1.previous = 0x4E00u + static_cast< ::uint_least32_t>(-NEGATIVE_2);
+            else if (unicode >= 0xAC00u and unicode <= 0xD7A3u) bocu1.previous = (0xAC00u + 0xD7A3u) / 2u;
+            else bocu1.previous = (unicode & ~static_cast< ::uint_least32_t>(0x7Fu)) + 0x40u;
+          }
+        }
+        // UPDATE (Lapys) -> Complete an SCSU command-by-command repertoire audit (quoted characters, dynamic-window definitions, Unicode mode, supplementary planes) including every valid window index.
+        else if (STRATEGY_FORMAT_SCSU == strategy) {
+          static ::uint_least32_t const staticWindows[] = {0x0000u, 0x0080u, 0x0100u, 0x0300u, 0x2000u, 0x2080u, 0x2100u, 0x3000u};
+          unsigned char const command = text[0];
+          bool const unicodeMode = 0u != (nextStatus & state::SCSU_UNICODE);
+          bool defineWindow = false;
+          bool extended = false;
+          unsigned window = 0u;
+
+          if (unicodeMode) {
+            if (command >= 0xE0u and command <= 0xE7u) {
+              window = command - 0xE0u;
+              scsu.index = static_cast<unsigned char>(window);
+              nextStatus &= static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::SCSU_UNICODE);
+              producesCharacter = false;
+            } else if (command >= 0xE8u and command <= 0xEFu) {
+              window = command - 0xE8u; width = 2u; defineWindow = true;
+            } else if (0xF1u == command) { width = 3u; extended = true; }
+            else if (0xF0u == command) { width = 3u; if (length >= width) unicode = (static_cast< ::uint_least32_t>(text[1]) << 8u) | text[2]; }
+            else if (0xF2u == command) { result = state::MALFORMED; break; }
+            else {
+              width = 2u;
+              if (length >= width) unicode = (static_cast< ::uint_least32_t>(command) << 8u) | text[1];
+              if (unicode >= 0xD800u and unicode <= 0xDBFFu) {
+                width = 4u;
+                if (length >= width) {
+                  ::uint_least32_t const low = (static_cast< ::uint_least32_t>(text[2]) << 8u) | text[3];
+                  if (low < 0xDC00u or low > 0xDFFFu) { result = state::MALFORMED; break; }
+                  unicode = 0x10000u + ((unicode - 0xD800u) << 10u) + (low - 0xDC00u);
+                }
+              }
+            }
+          } else {
+            if (command == 0u or command == 0x09u or command == 0x0Au or command == 0x0Du or (command >= 0x20u and command <= 0x7Fu)) unicode = command;
+            else if (command >= 0x80u) unicode = scsu.windows[scsu.index] + command - 0x80u;
+            else if (command >= 0x01u and command <= 0x08u) {
+              width = 2u;
+              if (length >= width) unicode = text[1] >= 0x80u ? scsu.windows[command - 1u] + text[1] - 0x80u : staticWindows[command - 1u] + text[1];
+            } else if (command == 0x0Bu) { width = 3u; extended = true; }
+            else if (command == 0x0Eu) { width = 3u; if (length >= width) unicode = (static_cast< ::uint_least32_t>(text[1]) << 8u) | text[2]; }
+            else if (command == 0x0Fu) { producesCharacter = false; nextStatus |= state::SCSU_UNICODE; }
+            else if (command >= 0x10u and command <= 0x17u) {
+              producesCharacter = false; scsu.index = static_cast<unsigned char>(command - 0x10u);
+            } else if (command >= 0x18u and command <= 0x1Fu) {
+              width = 2u; defineWindow = true; window = command - 0x18u;
+            } else { result = state::MALFORMED; break; }
+          }
+
+          if (length < width) { result = state::MALFORMED; break; }
+          if (defineWindow) {
+            unsigned char const index = text[1];
+            ::uint_least32_t offset = 0u;
+            if (index >= 0x01u and index <= 0x67u) offset = static_cast< ::uint_least32_t>(index) * 0x80u;
+            else if (index >= 0x68u and index <= 0xA7u) offset = static_cast< ::uint_least32_t>(index) * 0x80u + 0xAC00u;
+            else if (index >= 0xF9u) {
+              static ::uint_least32_t const special[] = {0x00C0u, 0x0250u, 0x0370u, 0x0530u, 0x3040u, 0x30A0u, 0xFF60u};
+              offset = special[index - 0xF9u];
+            } else { result = state::MALFORMED; break; }
+            scsu.windows[window] = offset;
+            scsu.index = static_cast<unsigned char>(window);
+            nextStatus &= static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::SCSU_UNICODE);
+            producesCharacter = false;
+          }
+          if (extended) {
+            unsigned const header = text[1];
+            window = header >> 5u;
+            scsu.windows[window] = 0x10000u + (((header & 0x1Fu) << 8u) | text[2]) * 0x80u;
+            scsu.index = static_cast<unsigned char>(window);
+            nextStatus &= static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::SCSU_UNICODE);
+            producesCharacter = false;
+          }
+          if (producesCharacter and unicode >= 0xD800u and unicode <= 0xDFFFu) { result = state::MALFORMED; break; }
+        }
+        else {
+          unsigned char const lead = text[0];
+          bool const shifted = 0u != (nextStatus & state::ISO_2022_SHIFTED);
+          unsigned char designation = 0u;
+          bool pair = false;
+
+          if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
+              STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
+              STRATEGY_FORMAT_ISO_2022_KR == strategy) designation = iso2022.designations[0];
+
+          if (STRATEGY_FORMAT_HZ_GB_2312 == strategy) {
+            if ('~' == lead) {
+              if (length < 2u) { result = state::MALFORMED; break; }
+              width = 2u;
+              if ('{' == text[1]) { nextStatus |= state::ISO_2022_SHIFTED; producesCharacter = false; }
+              else if ('}' == text[1]) { nextStatus &= static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED); producesCharacter = false; }
+              else if ('~' == text[1]) unicode = '~';
+              else if ('\n' == text[1]) producesCharacter = false;
+              else if ('\r' == text[1] and length >= 3u and '\n' == text[2]) { width = 3u; producesCharacter = false; }
+              else { result = state::MALFORMED; break; }
+            } else if (shifted) { pair = true; entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
+            else if (lead < 0x80u) unicode = lead;
+            else { result = state::MALFORMED; break; }
+          }
+          else if (STRATEGY_FORMAT_KOI7_SWITCHED == strategy) {
+            if (0x0Eu == lead or 0x0Fu == lead) {
+              nextStatus = 0x0Eu == lead ? nextStatus | state::ISO_2022_SHIFTED : nextStatus & static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED);
+              producesCharacter = false;
+            } else if (lead >= 0x80u) { result = state::MALFORMED; break; }
+            else if (shifted and lead >= 0x20u) {
+              ::uint_least16_t const candidate = unicode::byte::KOI8_R[lead];
+              if (candidate == 0xFFFFu) { result = state::MALFORMED; break; }
+              unicode = candidate;
+            } else unicode = lead;
+          }
+          // UPDATE (Lapys) -> Extend ISO-2022 variant-specific escape designations and graphic sets (notably CP50220/JIS_ENCODING/CN-EXT), validating each against its registered repertoire.
+          else if (0x1Bu == lead) {
+            if (length < 3u) { result = state::MALFORMED; break; }
+            producesCharacter = false;
+            width = 3u;
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+              if ('(' == text[1]) {
+                if ('B' == text[2]) designation = 0u;
+                else if ('J' == text[2]) designation = 6u;
+                else if ('I' == text[2] and format::CP50220 == encoding) designation = 5u;
+                else { result = state::MALFORMED; break; }
+                iso2022.designations[0] = designation;
+              } else if ('$' == text[1]) {
+                if ('@' == text[2]) designation = 7u; // ->> JIS C 6226:1978
+                else if ('B' == text[2]) designation = 1u; // ->> JIS X 0208:1983
+                else if ('A' == text[2] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) designation = 3u;
+                else if ('(' == text[2] and length >= 4u and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+                  width = 4u;
+                  if ('D' == text[3]) designation = 2u;
+                  else if ('C' == text[3]) designation = 4u;
+                  else { result = state::MALFORMED; break; }
+                } else { result = state::MALFORMED; break; }
+                iso2022.designations[0] = designation;
+              } else if ('.' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+                if ('A' != text[2] and 'F' != text[2]) { result = state::MALFORMED; break; }
+                iso2022.designations[2] = text[2];
+              } else if ('N' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy and 0u != iso2022.designations[2]) {
+                if (text[2] < 0x20u or text[2] > 0x7Fu) { result = state::MALFORMED; break; }
+                producesCharacter = true;
+                if ('A' == iso2022.designations[2]) unicode = 0x80u + text[2];
+                else unicode = unicode::byte::ISO_8859_7_1987[text[2]];
+                if (0xFFFFu == unicode) { result = state::MALFORMED; break; }
+              } else { result = state::MALFORMED; break; }
+            } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) {
+              if (length < 4u or '$' != text[1] or ')' != text[2] or 'C' != text[3]) { result = state::MALFORMED; break; }
+              iso2022.designations[1] = 'C'; width = 4u;
+            } else {
+              if ('N' == text[1] or 'O' == text[1]) {
+                if (length < 4u) { result = state::MALFORMED; break; }
+                designation = 'N' == text[1] ? iso2022.designations[2] : iso2022.designations[3];
+                if (0u == designation) { result = state::MALFORMED; break; }
+                if (text[2] < 0x21u or text[2] > 0x7Eu or text[3] < 0x21u or text[3] > 0x7Eu) { result = state::MALFORMED; break; }
+                pair = true; width = 4u; producesCharacter = true;
+              } else {
+                if (length < 4u or '$' != text[1]) { result = state::MALFORMED; break; }
+                width = 4u;
+                if (')' == text[2] and ('A' == text[3] or 'G' == text[3] or (STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and 'E' == text[3]))) iso2022.designations[1] = text[3];
+                else if ('*' == text[2] and 'H' == text[3]) iso2022.designations[2] = text[3];
+                else if ('+' == text[2] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and text[3] >= 'I' and text[3] <= 'M') iso2022.designations[3] = text[3];
+                else { result = state::MALFORMED; break; }
+              }
+            }
+          } else if (0x0Eu == lead or 0x0Fu == lead) {
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) { result = state::MALFORMED; break; }
+            if (0x0Eu == lead and 0u == iso2022.designations[1]) { result = state::MALFORMED; break; }
+            nextStatus = 0x0Eu == lead ? nextStatus | state::ISO_2022_SHIFTED : nextStatus & static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED);
+            producesCharacter = false;
+          } else if (lead >= 0x80u) { result = state::MALFORMED; break; }
+          else if (lead < 0x20u or 0x7Fu == lead) unicode = lead;
+          else if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+            if (0u == designation) unicode = lead;
+            else if (6u == designation) unicode = '\\' == lead ? 0x00A5u : '~' == lead ? 0x203Eu : lead;
+            else if (5u == designation) {
+              if (lead < 0x21u or lead > 0x5Fu) { result = state::MALFORMED; break; }
+              unicode = 0xFF61u + lead - 0x21u;
+            } else pair = true;
+          } else if (shifted) {
+            if (0u == iso2022.designations[1]) { result = state::MALFORMED; break; }
+            designation = iso2022.designations[1]; pair = true;
+          } else unicode = lead;
+
+          if (pair) {
+            unsigned char const first = width == 4u ? text[2] : text[0];
+            unsigned char const second = width == 4u ? text[3] : (length >= 2u ? text[1] : 0u);
+            if (width != 4u) width = 2u;
+            if (length < width or first < 0x21u or first > 0x7Eu or second < 0x21u or second > 0x7Eu) { result = state::MALFORMED; break; }
+            key = (static_cast< ::uint_least32_t>(first + 0x80u) << 8u) | (second + 0x80u);
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+              if (1u == designation or 2u == designation or 7u == designation) {
+                entries = 7u == designation ? unicode::multibyte::JIS_C6226_1978 : unicode::multibyte::EUC_JP;
+                entryCount = 7u == designation ? sizeof unicode::multibyte::JIS_C6226_1978 / sizeof(struct unicode::multibyte) : sizeof unicode::multibyte::EUC_JP / sizeof(struct unicode::multibyte);
+                if (2u == designation) key |= 0x8F0000u;
+              } else if (3u == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
+              else if (4u == designation) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
+              else { result = state::MALFORMED; break; }
+            } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
+            else if (STRATEGY_FORMAT_HZ_GB_2312 == strategy or 'A' == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
+            else if ('E' == designation) { entries = unicode::multibyte::ISO_2022_CN_E; entryCount = sizeof unicode::multibyte::ISO_2022_CN_E / sizeof(struct unicode::multibyte); }
+            else {
+              entries = unicode::multibyte::EUC_TW; entryCount = sizeof unicode::multibyte::EUC_TW / sizeof(struct unicode::multibyte);
+              unsigned plane = 0u;
+              if ('G' == designation) plane = 1u;
+              else if ('H' == designation) plane = 2u;
+              else if (designation >= 'I' and designation <= 'M') plane = 3u + designation - 'I';
+              else { result = state::MALFORMED; break; }
+              if (plane >= 2u) key |= 0x8E000000u | ((0xA0u + plane) << 16u);
+            }
+            ::std::size_t beginIndex = 0u, endIndex = entryCount;
+            while (beginIndex < endIndex) {
+              ::std::size_t const midpoint = beginIndex + (endIndex - beginIndex) / 2u;
+              if (entries[midpoint].sequence < key) beginIndex = midpoint + 1u;
+              else endIndex = midpoint;
+            }
+            if (beginIndex == entryCount or entries[beginIndex].sequence != key) { result = state::MALFORMED; break; }
+            unicode = entries[beginIndex].scalar;
+          }
+        }
+
+        // UPDATE (Lapys) -> Preserve valid stateful control sequences even when a subsequent scalar is unassigned; distinguish invalid grammar from a valid but unmapped graphic.
+        if (STRATEGY_FORMAT_BOCU_1 == strategy) state.decoder.bocu1 = bocu1;
+        else if (STRATEGY_FORMAT_SCSU == strategy) state.decoder.scsu = scsu;
+        else if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
+                 STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
+                 STRATEGY_FORMAT_ISO_2022_KR == strategy) state.decoder.iso2022 = iso2022;
+        state.status = static_cast<unsigned char>(nextStatus & (state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE));
+        state.decoder.unicode = unicode;
+        state.decoder.characterCount = producesCharacter ? 1u : 0u;
+        state.decoder.invalidCount = 0u;
+        state.decoder.offset += width;
+        result = width;
+      } while (false);
+    }
+    if (result >= state::UNSUPPORTED) {
+      state.decoder.characterCount = 0u;
+      state.decoder.invalidCount = 1u; // ->> Preserve subsequent bytes for resynchronisation.
+    }
+    return result;
+  }
+
+  if (0u == length)
+  return state::MALFORMED;
+
+  // ...
   while (width != length and width != 6u) // --> format::maximum<encoding>::value
   if (text[width++] > 0xFFu) {
     invalid = state::MALFORMED;
@@ -2084,8 +1420,8 @@ extern "C" ::std::size_t length(enum format::encoding const encoding, unsigned c
 
       for (::std::size_t index = 0u; index != sequences.count; ++index)
       if (0 == ::std::memcmp(sequences.all[index], text, sequences.width)) {
-        state.endianness = sequences.all[index] == sequences.endian.big ? ENDIAN_BIG : ENDIAN_LITTLE;
-        state.decoder.offset    += sequences.width;
+        state.decoder.offset += sequences.width;
+        state.endianness      = sequences.all[index] == sequences.endian.big ? ENDIAN_BIG : ENDIAN_LITTLE;
 
         break;
       }
@@ -2126,86 +1462,6 @@ extern "C" ::std::size_t length(enum format::encoding const encoding, unsigned c
   ) ? state::MALFORMED : invalid ? invalid : length;
 }
 
-extern "C" ::std::size_t bytelength(enum format::encoding const encoding, unsigned char const text[], struct state* const byteState = NULL) /* noexcept */ {
-  typedef struct state nostate;
-
-  enum policy const strategy = format::strategy(encoding);
-  struct state     &state    = NULL == byteState ? const_cast<struct state&>(static_cast<struct state const&>(nostate())) : *byteState;
-  ::std::size_t     length   = 0u;
-
-  // ... ->> Find the encoded terminator without decoding characters
-  switch (strategy) {
-    case STRATEGY_FORMAT_SCSU: for (bool unicoded = 0u != (state.status & state::SCSU_UNICODE); ; ) {
-      unsigned char width = 1u;
-
-      // ...
-      if (unicoded) {
-        if (0x00u == text[length + 0u] and 0x00u == text[length + 1u])
-        break;
-
-        else if (text[length] == 0xF0u)                             width = 3u;
-        else if (text[length] == 0xF1u)                           { width = 3u; unicoded = false; }
-        else if (text[length] >= 0xE0u and text[length] <= 0xE7u) { width = 1u; unicoded = false; }
-        else if (text[length] >= 0xE8u and text[length] <= 0xEFu) { width = 2u; unicoded = false; }
-        else                                                        width = 2u;
-      }
-
-      else {
-        if (0x00u == text[length])
-        break;
-
-        else if ((text[length] == 0x0Fu))                                                                                unicoded = true;
-        else if ((text[length] == 0x0Bu)                           or (text[length] == 0x0Eu))                           width    = 3u;
-        else if ((text[length] >= 0x01u and text[length] <= 0x08u) or (text[length] >= 0x18u and text[length] <= 0x1Fu)) width    = 2u;
-      }
-
-      // ...
-      if (length >= state::UNSUPPORTED - width)
-      return state::INSUFFICIENT;
-
-      length += width;
-    } break;
-
-    default: for (::std::size_t const width = STRATEGY_FORMAT_UTF_7 == strategy or STRATEGY_FORMAT_UTF_7_IMAP == strategy or state::UNSUPPORTED == nul(encoding, NULL, 0u) ? 1u : nul(encoding, NULL, 0u); ; ) {
-      bool terminated = true;
-
-      // ...
-      switch (strategy) {
-        case STRATEGY_FORMAT_UTF_7:      terminated = 0x00u == text[length] or (text[length + 0u] == '+' and text[length + 1u] == 'A' and text[length + 2u] == 'A' and text[length + 3u] == 'A' and text[length + 4u] == '-'); break;
-        case STRATEGY_FORMAT_UTF_7_IMAP: terminated = 0x00u == text[length] or (text[length + 0u] == '&' and text[length + 1u] == 'A' and text[length + 2u] == 'A' and text[length + 3u] == 'A' and text[length + 4u] == '-'); break;
-        default: for (::std::size_t index = width; index--; ) if (0x00u != text[index + length]) { terminated = false; break; }
-      }
-
-      if (terminated)                           break;
-      if (length >= state::UNSUPPORTED - width) return state::INSUFFICIENT;
-
-      length += width;
-    }
-  }
-
-  return length;
-}
-
-extern "C" ::std::size_t bom(enum format::encoding encoding, unsigned char bom[], ::std::size_t const capacity = 0u, enum policy const endianness = ENDIAN_LITTLE) /* noexcept */ {
-  switch (encoding) {
-    case format::UTF_16: switch (endianness) { case ENDIAN_BIG: encoding = format::UTF_16BE; break; case ENDIAN_LITTLE: encoding = format::UTF_16LE; break; default:; } break;
-    case format::UTF_32: switch (endianness) { case ENDIAN_BIG: encoding = format::UTF_32BE; break; case ENDIAN_LITTLE: encoding = format::UTF_32LE; break; default:; } break;
-    default:;
-  }
-
-  switch (encoding) {
-    case format::UTF_7:    { unsigned char const sequence[] = {'+', '/', 'v', '8', '-'};    return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    case format::UTF_8:    { unsigned char const sequence[] = {0xEFu, 0xBBu, 0xBFu};        return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    case format::UTF_16BE: { unsigned char const sequence[] = {0xFEu, 0xFFu};               return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    case format::UTF_16LE: { unsigned char const sequence[] = {0xFFu, 0xFEu};               return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    case format::UTF_32BE: { unsigned char const sequence[] = {0x00u, 0x00u, 0xFEu, 0xFFu}; return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    case format::UTF_32LE: { unsigned char const sequence[] = {0xFFu, 0xFEu, 0x00u, 0x00u}; return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    default:;
-  }
-
-  return state::UNSUPPORTED;
-}
-
 // ->> The public encode() sequence API handles TSCII and the known multi-scalar Big5-HKSCS mappings.
 // ->> Encode one Unicode scalar, or finalise a persistent stream with ENCODE_FINISH.
 // ->> Encode a Unicode scalar sequence, including supported multi-scalar legacy characters.
@@ -2225,13 +1481,13 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
       ::uint_least16_t const* mapping    = static_cast< ::uint_least16_t const*>(NULL);
       enum policy const      strategy    = format::strategy(encoding);
       ::std::size_t          width       = 0u;
-      struct state::utf7_state utf7 = {};
+      struct state::utf7 utf7 = {};
 
       if (0u != (policy & ENCODE_FINISH)) {
         if (NULL == encodeState) return 0u;
         switch (strategy) {
           case STRATEGY_FORMAT_UTF_7: case STRATEGY_FORMAT_UTF_7_IMAP: {
-            struct state::utf7_state const previous = encodeState -> encoder.utf7;
+            struct state::utf7 const previous = encodeState -> encoder.utf7;
             char const alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
             if (0u == previous.shifted) break;
             if (0u != previous.bitCount) {
@@ -2269,12 +1525,12 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
               break;
             case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2:
               encodeState -> encoder.iso2022.designations[0] = 0u;
-              encodeState -> status &= static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED);
+              encodeState -> status &= static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED);
               break;
             case STRATEGY_FORMAT_HZ_GB_2312:
             case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT:
             case STRATEGY_FORMAT_ISO_2022_KR: case STRATEGY_FORMAT_KOI7_SWITCHED:
-              encodeState -> status &= static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED);
+              encodeState -> status &= static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED);
               break;
             default:;
           }
@@ -2550,7 +1806,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
           if (0u != destination and 0u == (initialStatus & state::ISO_2022_SHIFTED)) bytes[width++] = 0x0Eu;
           if (0u == destination and 0u != (initialStatus & state::ISO_2022_SHIFTED)) bytes[width++] = 0x0Fu;
           bytes[width++] = static_cast<unsigned char>(0u == destination ? scalar : sequence & 0x7Fu);
-          nextStatus = 0u == destination ? initialStatus & static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED) : initialStatus | state::ISO_2022_SHIFTED;
+          nextStatus = 0u == destination ? initialStatus & static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED) : initialStatus | state::ISO_2022_SHIFTED;
         } else if (STRATEGY_FORMAT_HZ_GB_2312 == strategy) {
           if (0u != destination and 0u == (initialStatus & state::ISO_2022_SHIFTED)) { bytes[width++] = '~'; bytes[width++] = '{'; }
           if (0u == destination and 0u != (initialStatus & state::ISO_2022_SHIFTED)) { bytes[width++] = '~'; bytes[width++] = '}'; }
@@ -2561,7 +1817,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
             bytes[width++] = static_cast<unsigned char>((sequence >> 8u) - 0x80u);
             bytes[width++] = static_cast<unsigned char>((sequence & 0xFFu) - 0x80u);
           }
-          nextStatus = 0u == destination ? initialStatus & static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED) : initialStatus | state::ISO_2022_SHIFTED;
+          nextStatus = 0u == destination ? initialStatus & static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED) : initialStatus | state::ISO_2022_SHIFTED;
         } else if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
           if (7u == destination or 8u == destination) {
             unsigned char const g2Designation = 7u == destination ? 'A' : 'F';
@@ -2587,7 +1843,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
             }
             previous = destination;
           }
-          nextStatus = 0u == previous ? initialStatus & static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED) : initialStatus | state::ISO_2022_SHIFTED;
+          nextStatus = 0u == previous ? initialStatus & static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED) : initialStatus | state::ISO_2022_SHIFTED;
         } else {
           if (STRATEGY_FORMAT_ISO_2022_KR == strategy and 'C' != nextG1) {
             bytes[width++] = 0x1Bu; bytes[width++] = '$'; bytes[width++] = ')'; bytes[width++] = 'C';
@@ -2621,7 +1877,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
             bytes[width++] = static_cast<unsigned char>(((sequence >> 8u) & 0xFFu) - 0x80u);
             bytes[width++] = static_cast<unsigned char>((sequence & 0xFFu) - 0x80u);
           }
-          if (0u == destination) nextStatus = initialStatus & static_cast<unsigned char>(state::STATUS_MASK ^ state::ISO_2022_SHIFTED);
+          if (0u == destination) nextStatus = initialStatus & static_cast<unsigned char>((state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE) ^ state::ISO_2022_SHIFTED);
           else if (1u == destination or 6u == destination) nextStatus = initialStatus | state::ISO_2022_SHIFTED;
         }
 
@@ -2635,7 +1891,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
         if (NULL != text) {
           (void) ::std::memcpy(text, bytes, width);
           if (NULL != encodeState) {
-            encodeState -> status = static_cast<unsigned char>(nextStatus & state::STATUS_MASK);
+            encodeState -> status = static_cast<unsigned char>(nextStatus & (state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE));
             if (STRATEGY_FORMAT_HZ_GB_2312 != strategy and STRATEGY_FORMAT_KOI7_SWITCHED != strategy) {
               encodeState -> encoder.iso2022.designations[0] = STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy ? previous : destination;
               encodeState -> encoder.iso2022.designations[1] = nextG1;
@@ -2721,7 +1977,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
               break;
             }
 
-            if (false == utf7.shifted) {
+            if (not utf7.shifted) {
               bytes[width++] = shift;
               utf7.shifted = true;
             }
@@ -2970,10 +2226,10 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
 
       // ->> Two-byte assignments differ between GB18030:2005 and GB18030:2022.
       if (0u == width and (STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy)) {
-        for (::std::size_t index = 0u; index != sizeof unicode::gb18030_revision::TWO_BYTE / sizeof(struct unicode::gb18030_revision); ++index)
-        if (scalar == (STRATEGY_FORMAT_GB18030_2005 == strategy ? unicode::gb18030_revision::TWO_BYTE[index].previous : unicode::gb18030_revision::TWO_BYTE[index].current)) {
-          bytes[width++] = static_cast<unsigned char>(unicode::gb18030_revision::TWO_BYTE[index].key >> 8u);
-          bytes[width++] = static_cast<unsigned char>(unicode::gb18030_revision::TWO_BYTE[index].key);
+        for (::std::size_t index = 0u; index != sizeof unicode::gb18030::TWO_BYTE / sizeof(struct unicode::gb18030); ++index)
+        if (scalar == (STRATEGY_FORMAT_GB18030_2005 == strategy ? unicode::gb18030::TWO_BYTE[index].previous : unicode::gb18030::TWO_BYTE[index].current)) {
+          bytes[width++] = static_cast<unsigned char>(unicode::gb18030::TWO_BYTE[index].key >> 8u);
+          bytes[width++] = static_cast<unsigned char>(unicode::gb18030::TWO_BYTE[index].key);
           break;
         }
       }
@@ -2996,9 +2252,9 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
       }
       // ->> GB18030-2022 swaps 18 previously assigned four-byte scalars for PUA placeholders.
       if (0u == width and STRATEGY_FORMAT_GB18030_2022 == strategy) {
-        for (::std::size_t index = 0u; index != sizeof unicode::gb18030_revision::FOUR_BYTE / sizeof(struct unicode::gb18030_revision); ++index)
-        if (scalar == unicode::gb18030_revision::FOUR_BYTE[index].current) {
-          ::uint_least32_t pointer = unicode::gb18030_revision::FOUR_BYTE[index].key;
+        for (::std::size_t index = 0u; index != sizeof unicode::gb18030::FOUR_BYTE / sizeof(struct unicode::gb18030); ++index)
+        if (scalar == unicode::gb18030::FOUR_BYTE[index].current) {
+          ::uint_least32_t pointer = unicode::gb18030::FOUR_BYTE[index].key;
           bytes[3] = static_cast<unsigned char>(0x30u + pointer % 10u); pointer /= 10u;
           bytes[2] = static_cast<unsigned char>(0x81u + pointer % 126u); pointer /= 126u;
           bytes[1] = static_cast<unsigned char>(0x30u + pointer % 10u); pointer /= 10u;
@@ -3079,8 +2335,8 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
             if (entries[index].scalar != scalar) continue;
             if (STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) {
               bool replaced = false;
-              for (::std::size_t revisionIndex = 0u; revisionIndex != sizeof unicode::gb18030_revision::TWO_BYTE / sizeof(struct unicode::gb18030_revision); ++revisionIndex)
-              if (sequence == unicode::gb18030_revision::TWO_BYTE[revisionIndex].key) { replaced = true; break; }
+              for (::std::size_t revisionIndex = 0u; revisionIndex != sizeof unicode::gb18030::TWO_BYTE / sizeof(struct unicode::gb18030); ++revisionIndex)
+              if (sequence == unicode::gb18030::TWO_BYTE[revisionIndex].key) { replaced = true; break; }
               if (replaced) continue;
             }
             // ->> The four known multi-scalar Big5-HKSCS entries are matched by the outer sequence encoder.
@@ -3209,6 +2465,723 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
   }
   if (NULL != encodeState) *encodeState = cursor;
   return total;
+}
+
+// ->> Decode one encoded character or shifted UTF-7 run to a sequence of Unicode scalars.
+// ->> NULL output performs a non-mutating size query. A command emits zero scalars.
+// ->> The caller must provide enough uint_least32_t slots;
+extern "C" ::std::size_t decode(enum format::encoding const encoding, unsigned char const character[], ::std::size_t const byteLength = 0u, ::uint_least32_t scalars[] = NULL, struct state* const decodeState = NULL) /* noexcept */ {
+  struct scalar_decoder /* final */ {
+    static ::std::size_t one(unsigned char const character[], enum format::encoding const encoding, ::std::size_t const byteLength, struct state* const decodeState) /* noexcept */ {
+      typedef struct state nostate;
+      struct utf7 /* final */ {
+        // ... ->> UTF-7 shifted runs yield one Unicode scalar per call so keep the source pointer at the run’s start until the last scalar has been delivered
+        static ::std::size_t shifted(unsigned char const character[], enum format::encoding const encoding, struct state* const state) /* noexcept */ {
+          for (::uint_least16_t highSurrogate = 0u; state -> decoder.utf7.byteCount != state -> decoder.utf7.offset; ) {
+            unsigned char const byte = character[state -> decoder.utf7.offset++];
+
+            // ...
+            if      ('+' == byte)                                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | 62u;
+            else if (byte == (format::UTF_7_IMAP == encoding ? ',' : '/')) state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | 63u;
+            else if (byte >= 'A' and byte <= 'Z')                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | (byte - 'A');
+            else if (byte >= 'a' and byte <= 'z')                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | (byte - 'a' + 26u);
+            else if (byte >= '0' and byte <= '9')                          state -> decoder.utf7.bitBuffer = (state -> decoder.utf7.bitBuffer << 6u) | (byte - '0' + 52u);
+            else                                                           break; // ->> '-' or implicit run terminator
+
+            state -> decoder.utf7.bitCount += 6u;
+
+            if (state -> decoder.utf7.bitCount >= 16u) {
+              ::uint_least16_t unit;
+
+              // ...
+              state -> decoder.utf7.bitCount -= 16u;
+              unit                    = (state -> decoder.utf7.bitBuffer >> state -> decoder.utf7.bitCount) & 0xFFFFu;
+              state -> decoder.utf7.bitBuffer     &= (static_cast< ::uint_least32_t>(1u) << state -> decoder.utf7.bitCount) - 1u;
+
+              if (unit >= 0xD800u and unit <= 0xDBFFu) {
+                highSurrogate = unit;
+                continue;
+              }
+
+              state -> decoder.utf7.pendingCount--;
+              state -> decoder.characterCount = 1u;
+              state -> decoder.offset        += 0u == state -> decoder.utf7.pendingCount ? state -> decoder.utf7.byteCount : 0u;
+
+              return 0u != highSurrogate ? 0x10000u + ((static_cast< ::uint_least32_t>(highSurrogate) - 0xD800u) << 10u) + (unit - 0xDC00u) : unit;
+            }
+          }
+
+          return state::MALFORMED; // ->> Inconsistent UTF-7 parser state
+        }
+      };
+
+      ::std::size_t                                                                                         width           = 0u;
+      struct state                                                                                         &state           = NULL == decodeState ? const_cast<struct state&>(static_cast<struct state const&>(nostate())) : *decodeState;
+      enum   policy const                                                                                   strategy        = format::strategy(encoding);
+      ::std::size_t const                                                                                   position        = state.decoder.offset;
+      bool                                                                                                  mappingDirectly = false;
+      ::uint_least16_t const                                                                               *mapping         = NULL;
+      ::std::size_t                                                                                   const length          = byteLength;
+      enum policy                                                                                     const endianness      = state.endianness;
+      enum /* : unsigned char:3 */ { CATEGORY, CATEGORY_ASCII, CATEGORY_DOUBLE_94, CATEGORY_UNICODE } const category        = (
+        STRATEGY_FORMAT_CESU_8 == strategy or
+        STRATEGY_FORMAT_UCS_2  == strategy or STRATEGY_FORMAT_UCS_4      == strategy or
+        STRATEGY_FORMAT_UTF_16 == strategy or STRATEGY_FORMAT_UTF_16BE   == strategy or STRATEGY_FORMAT_UTF_16LE == strategy or
+        STRATEGY_FORMAT_UTF_32 == strategy or STRATEGY_FORMAT_UTF_32BE   == strategy or STRATEGY_FORMAT_UTF_32LE == strategy or
+        STRATEGY_FORMAT_UTF_7  == strategy or STRATEGY_FORMAT_UTF_7_IMAP == strategy or
+        STRATEGY_FORMAT_UTF_8  == strategy
+          ? CATEGORY_UNICODE :
+
+        format::GB_2312_80     == encoding or
+        format::JIS_C6226_1978 == encoding or format::JIS_C6226_1983 == encoding or format::JIS_X0212_1990 == encoding or
+        format::KS_C_5601_1987 == encoding
+          ? CATEGORY_DOUBLE_94 :
+
+        format::BIG5        == encoding or format::BIG5_HKSCS == encoding or
+        format::CP51932     == encoding or
+        format::EUC_JP      == encoding or format::EUC_KR      == encoding or format::EUC_TW   == encoding or
+        format::GB18030     == encoding or format::GB18030_2005 == encoding or format::GB18030_2022 == encoding or format::GB2312      == encoding or format::GBK      == encoding or
+        format::JOHAB       == encoding or format::SHIFT_JIS   == encoding or format::US_ASCII == encoding or
+        format::WINDOWS_31J == encoding or format::WINDOWS_949 == encoding
+          ? CATEGORY_ASCII :
+
+        CATEGORY
+      );
+
+      // ...
+      if ((format::UTF_7 == encoding or format::UTF_7_IMAP == encoding) and (0u != state.decoder.utf7.pendingCount and NULL != decodeState))
+      return utf7::shifted(character, encoding, &state);
+
+      switch (encoding) {
+        // ->> Restrict byte-mapped encodings to explicitly supplied Unicode mappings; Multibyte multibyte formats use embedded mappings and GB18030 range conversion
+        case format::ANSI_X3_110_1983: mapping = unicode::byte::ANSI_X3_110_1983; mappingDirectly = true; break;
+        case format::T_61_8BIT:        mapping = unicode::byte::T_61_8BIT;        mappingDirectly = true; break;
+        case format::ADOBE_STANDARD_ENCODING:        mapping = unicode::byte::ADOBE_STANDARD_ENCODING;        mappingDirectly = true;  break;
+        case format::ADOBE_SYMBOL_ENCODING:          mapping = unicode::byte::ADOBE_SYMBOL_ENCODING;          mappingDirectly = true;  break;
+        case format::ASMO_449:                       mapping = unicode::byte::ASMO_449;                       mappingDirectly = true;  break;
+        case format::BRF:                            mapping = unicode::byte::BRF;                            mappingDirectly = true;  break;
+        case format::BS_4730:                        mapping = unicode::byte::BS_4730;                        mappingDirectly = true;  break;
+        case format::CSA_Z243_4_1985_1:              mapping = unicode::byte::CSA_Z243_4_1985_1;              mappingDirectly = true;  break;
+        case format::CSA_Z243_4_1985_2:              mapping = unicode::byte::CSA_Z243_4_1985_2;              mappingDirectly = true;  break;
+        case format::CSN_369103:                     mapping = unicode::byte::CSN_369103;                     mappingDirectly = true;  break;
+        case format::DIN_66003:                      mapping = unicode::byte::DIN_66003;                      mappingDirectly = true;  break;
+        case format::DS_2089:                        mapping = unicode::byte::DS_2089;                        mappingDirectly = true;  break;
+        case format::EBCDIC_AT_DE:                   mapping = unicode::byte::EBCDIC_AT_DE;                   mappingDirectly = true;  break;
+        case format::EBCDIC_AT_DE_A:                 mapping = unicode::byte::EBCDIC_AT_DE_A;                 mappingDirectly = true;  break;
+        case format::EBCDIC_CA_FR:                   mapping = unicode::byte::EBCDIC_CA_FR;                   mappingDirectly = true;  break;
+        case format::EBCDIC_DK_NO:                   mapping = unicode::byte::EBCDIC_DK_NO;                   mappingDirectly = true;  break;
+        case format::EBCDIC_DK_NO_A:                 mapping = unicode::byte::EBCDIC_DK_NO_A;                 mappingDirectly = true;  break;
+        case format::EBCDIC_ES:                      mapping = unicode::byte::EBCDIC_ES;                      mappingDirectly = true;  break;
+        case format::EBCDIC_ES_A:                    mapping = unicode::byte::EBCDIC_ES_A;                    mappingDirectly = true;  break;
+        case format::EBCDIC_ES_S:                    mapping = unicode::byte::EBCDIC_ES_S;                    mappingDirectly = true;  break;
+        case format::EBCDIC_FI_SE:                   mapping = unicode::byte::EBCDIC_FI_SE;                   mappingDirectly = true;  break;
+        case format::EBCDIC_FI_SE_A:                 mapping = unicode::byte::EBCDIC_FI_SE_A;                 mappingDirectly = true;  break;
+        case format::EBCDIC_FR:                      mapping = unicode::byte::EBCDIC_FR;                      mappingDirectly = true;  break;
+        case format::EBCDIC_IT:                      mapping = unicode::byte::EBCDIC_IT;                      mappingDirectly = true;  break;
+        case format::EBCDIC_PT:                      mapping = unicode::byte::EBCDIC_PT;                      mappingDirectly = true;  break;
+        case format::EBCDIC_UK:                      mapping = unicode::byte::EBCDIC_UK;                      mappingDirectly = true;  break;
+        case format::EBCDIC_US:                      mapping = unicode::byte::EBCDIC_US;                      mappingDirectly = true;  break;
+        case format::ES:                             mapping = unicode::byte::ES;                             mappingDirectly = true;  break;
+        case format::ES2:                            mapping = unicode::byte::ES2;                            mappingDirectly = true;  break;
+        case format::GB_1988_80:                     mapping = unicode::byte::GB_1988_80;                     mappingDirectly = true;  break;
+        case format::GREEK7:                         mapping = unicode::byte::GREEK7;                         mappingDirectly = true;  break;
+        case format::GREEK7_OLD:                     mapping = unicode::byte::GREEK7_OLD;                     mappingDirectly = true;  break;
+        case format::GREEK_CCITT:                    mapping = unicode::byte::GREEK_CCITT;                    mappingDirectly = true;  break;
+        case format::IBM01140:                       mapping = unicode::byte::IBM01140;                       mappingDirectly = true;  break;
+        case format::IBM01141:                       mapping = unicode::byte::IBM01141;                       mappingDirectly = true;  break;
+        case format::IBM01142:                       mapping = unicode::byte::IBM01142;                       mappingDirectly = true;  break;
+        case format::IBM01143:                       mapping = unicode::byte::IBM01143;                       mappingDirectly = true;  break;
+        case format::IBM01144:                       mapping = unicode::byte::IBM01144;                       mappingDirectly = true;  break;
+        case format::IBM01145:                       mapping = unicode::byte::IBM01145;                       mappingDirectly = true;  break;
+        case format::IBM01146:                       mapping = unicode::byte::IBM01146;                       mappingDirectly = true;  break;
+        case format::IBM01147:                       mapping = unicode::byte::IBM01147;                       mappingDirectly = true;  break;
+        case format::IBM01148:                       mapping = unicode::byte::IBM01148;                       mappingDirectly = true;  break;
+        case format::IBM01149:                       mapping = unicode::byte::IBM01149;                       mappingDirectly = true;  break;
+        case format::IBM037:                         mapping = unicode::byte::IBM037;                         mappingDirectly = true;  break;
+        case format::IBM038:                         mapping = unicode::byte::IBM038;                         mappingDirectly = true;  break;
+        case format::IBM1026:                        mapping = unicode::byte::IBM1026;                        mappingDirectly = true;  break;
+        case format::IBM1047:                        mapping = unicode::byte::IBM1047;                        mappingDirectly = true;  break;
+        case format::IBM273:                         mapping = unicode::byte::IBM273;                         mappingDirectly = true;  break;
+        case format::IBM274:                         mapping = unicode::byte::IBM274;                         mappingDirectly = true;  break;
+        case format::IBM275:                         mapping = unicode::byte::IBM275;                         mappingDirectly = true;  break;
+        case format::IBM277:                         mapping = unicode::byte::IBM277;                         mappingDirectly = true;  break;
+        case format::IBM278:                         mapping = unicode::byte::IBM278;                         mappingDirectly = true;  break;
+        case format::IBM280:                         mapping = unicode::byte::IBM280;                         mappingDirectly = true;  break;
+        case format::IBM281:                         mapping = unicode::byte::IBM281;                         mappingDirectly = true;  break;
+        case format::IBM284:                         mapping = unicode::byte::IBM284;                         mappingDirectly = true;  break;
+        case format::IBM285:                         mapping = unicode::byte::IBM285;                         mappingDirectly = true;  break;
+        case format::IBM290:                         mapping = unicode::byte::IBM290;                         mappingDirectly = true;  break;
+        case format::IBM297:                         mapping = unicode::byte::IBM297;                         mappingDirectly = true;  break;
+        case format::IBM420:                         mapping = unicode::byte::IBM420;                         mappingDirectly = true;  break;
+        case format::IBM423:                         mapping = unicode::byte::IBM423;                         mappingDirectly = true;  break;
+        case format::IBM424:                         mapping = unicode::byte::IBM424;                         mappingDirectly = true;  break;
+        case format::IBM500:                         mapping = unicode::byte::IBM500;                         mappingDirectly = true;  break;
+        case format::IBM864:                         mapping = unicode::byte::IBM864;                         mappingDirectly = true;  break;
+        case format::IBM870:                         mapping = unicode::byte::IBM870;                         mappingDirectly = true;  break;
+        case format::IBM871:                         mapping = unicode::byte::IBM871;                         mappingDirectly = true;  break;
+        case format::IBM880:                         mapping = unicode::byte::IBM880;                         mappingDirectly = true;  break;
+        case format::IBM905:                         mapping = unicode::byte::IBM905;                         mappingDirectly = true;  break;
+        case format::IBM918:                         mapping = unicode::byte::IBM918;                         mappingDirectly = true;  break;
+        case format::IBM_THAI:                       mapping = unicode::byte::IBM_THAI;                       mappingDirectly = true;  break;
+        case format::INIS_8:                         mapping = unicode::byte::INIS_8;                         mappingDirectly = true;  break;
+        case format::INIS_CYRILLIC:                  mapping = unicode::byte::INIS_CYRILLIC;                  mappingDirectly = true;  break;
+        case format::ISO_2033_1983:                  mapping = unicode::byte::ISO_2033_1983;                  mappingDirectly = true;  break;
+        case format::ISO_5427:                       mapping = unicode::byte::ISO_5427;                       mappingDirectly = true;  break;
+        case format::ISO_5427_1981:                  mapping = unicode::byte::ISO_5427_1981;                  mappingDirectly = true;  break;
+        case format::ISO_5428_1980:                  mapping = unicode::byte::ISO_5428_1980;                  mappingDirectly = true;  break;
+        case format::ISO_IR_90:                      mapping = unicode::byte::CSN_369103;                     mappingDirectly = true;  break;
+        case format::IT:                             mapping = unicode::byte::IT;                             mappingDirectly = true;  break;
+        case format::JIS_C6220_1969_JP:              mapping = unicode::byte::JIS_C6220_1969_JP;              mappingDirectly = true;  break;
+        case format::JIS_C6220_1969_RO:              mapping = unicode::byte::JIS_C6220_1969_JP;              mappingDirectly = true;  break;
+        case format::JIS_C6229_1984_B:               mapping = unicode::byte::JIS_C6229_1984_B;               mappingDirectly = true;  break;
+        case format::JIS_X0201:                      mapping = unicode::byte::JIS_X0201;                      mappingDirectly = true;  break;
+        case format::JUS_I_B1_002:                   mapping = unicode::byte::JUS_I_B1_002;                   mappingDirectly = true;  break;
+        case format::KSC5636:                        mapping = unicode::byte::KSC5636;                        mappingDirectly = true;  break;
+        case format::LATIN_GREEK:                    mapping = unicode::byte::LATIN_GREEK;                    mappingDirectly = true;  break;
+        case format::LATIN_GREEK_1:                  mapping = unicode::byte::LATIN_GREEK_1;                  mappingDirectly = true;  break;
+        case format::MSZ_7795_3:                     mapping = unicode::byte::MSZ_7795_3;                     mappingDirectly = true;  break;
+        case format::NATS_DANO:                      mapping = unicode::byte::NATS_DANO;                      mappingDirectly = true;  break;
+        case format::NATS_SEFI:                      mapping = unicode::byte::NATS_SEFI;                      mappingDirectly = true;  break;
+        case format::NC_NC00_10_81:                  mapping = unicode::byte::NC_NC00_10_81;                  mappingDirectly = true;  break;
+        case format::NF_Z_62_010:                    mapping = unicode::byte::NF_Z_62_010;                    mappingDirectly = true;  break;
+        case format::NF_Z_62_010__1973:              mapping = unicode::byte::NF_Z_62_010__1973;              mappingDirectly = true;  break;
+        case format::NS_4551_1:                      mapping = unicode::byte::NS_4551_1;                      mappingDirectly = true;  break;
+        case format::NS_4551_2:                      mapping = unicode::byte::NS_4551_2;                      mappingDirectly = true;  break;
+        case format::PT:                             mapping = unicode::byte::PT;                             mappingDirectly = true;  break;
+        case format::PT2:                            mapping = unicode::byte::PT2;                            mappingDirectly = true;  break;
+        case format::SEN_850200_B:                   mapping = unicode::byte::SEN_850200_B;                   mappingDirectly = true;  break;
+        case format::SEN_850200_C:                   mapping = unicode::byte::SEN_850200_C;                   mappingDirectly = true;  break;
+        case format::VISCII:                         mapping = unicode::byte::VISCII;                         mappingDirectly = true;  break;
+        case format::X_ADOBE_ZAPF_DINGBATS_ENCODING: mapping = unicode::byte::X_ADOBE_ZAPF_DINGBATS_ENCODING; mappingDirectly = true;  break;
+
+        case format::DEC_MCS:         mapping = unicode::byte::DEC_MCS;         mappingDirectly = false; break;
+        case format::ECMA_CYRILLIC:   mapping = unicode::byte::ECMA_CYRILLIC;   mappingDirectly = false; break;
+        case format::GOST_19768_74:   mapping = unicode::byte::GOST_19768_74;   mappingDirectly = false; break;
+        case format::HP_DESKTOP: mapping = unicode::byte::HP_DESKTOP; mappingDirectly = true; break;
+        case format::HP_LEGAL: mapping = unicode::byte::HP_LEGAL; mappingDirectly = true; break;
+        case format::HP_MATH8: mapping = unicode::byte::HP_MATH8; mappingDirectly = true; break;
+        case format::HP_PI_FONT: mapping = unicode::byte::HP_PI_FONT; mappingDirectly = true; break;
+        case format::MICROSOFT_PUBLISHING: mapping = unicode::byte::MICROSOFT_PUBLISHING; mappingDirectly = true; break;
+        case format::PC8_DANISH_NORWEGIAN: mapping = unicode::byte::PC8_DANISH_NORWEGIAN; mappingDirectly = true; break;
+        case format::PC8_TURKISH: mapping = unicode::byte::PC8_TURKISH; mappingDirectly = true; break;
+        case format::VENTURA_INTERNATIONAL: mapping = unicode::byte::VENTURA_INTERNATIONAL; mappingDirectly = true; break;
+        case format::VENTURA_US: mapping = unicode::byte::VENTURA_US; mappingDirectly = true; break;
+        case format::VENTURA_MATH: mapping = unicode::byte::VENTURA_MATH; mappingDirectly = true; break;
+        case format::HP_ROMAN8:       mapping = unicode::byte::HP_ROMAN8;       mappingDirectly = false; break;
+        case format::IBM00858:        mapping = unicode::byte::IBM00858;        mappingDirectly = false; break;
+        case format::IBM437:          mapping = unicode::byte::IBM437;          mappingDirectly = false; break;
+        case format::IBM775:          mapping = unicode::byte::IBM775;          mappingDirectly = false; break;
+        case format::IBM850:          mapping = unicode::byte::IBM850;          mappingDirectly = false; break;
+        case format::IBM851:          mapping = unicode::byte::IBM851;          mappingDirectly = false; break;
+        case format::IBM852:          mapping = unicode::byte::IBM852;          mappingDirectly = false; break;
+        case format::IBM855:          mapping = unicode::byte::IBM855;          mappingDirectly = false; break;
+        case format::IBM857:          mapping = unicode::byte::IBM857;          mappingDirectly = false; break;
+        case format::IBM860:          mapping = unicode::byte::IBM860;          mappingDirectly = false; break;
+        case format::IBM861:          mapping = unicode::byte::IBM861;          mappingDirectly = false; break;
+        case format::IBM862:          mapping = unicode::byte::IBM862;          mappingDirectly = false; break;
+        case format::IBM863:          mapping = unicode::byte::IBM863;          mappingDirectly = false; break;
+        case format::IBM865:          mapping = unicode::byte::IBM865;          mappingDirectly = false; break;
+        case format::IBM866:          mapping = unicode::byte::IBM866;          mappingDirectly = false; break;
+        case format::IBM868:          mapping = unicode::byte::IBM868;          mappingDirectly = false; break;
+        case format::IBM869:          mapping = unicode::byte::IBM869;          mappingDirectly = false; break;
+        case format::IBM904:          mapping = unicode::byte::IBM904;          mappingDirectly = false; break;
+        case format::ISO_10367_BOX:   mapping = unicode::byte::ISO_10367_BOX;   mappingDirectly = false; break;
+        case format::ISO_8859_10:     mapping = unicode::byte::ISO_8859_10;     mappingDirectly = false; break;
+        case format::ISO_8859_11:     mapping = unicode::byte::ISO_8859_11;     mappingDirectly = false; break;
+        case format::ISO_8859_13:     mapping = unicode::byte::ISO_8859_13;     mappingDirectly = false; break;
+        case format::ISO_8859_14:     mapping = unicode::byte::ISO_8859_14;     mappingDirectly = false; break;
+        case format::ISO_8859_15:     mapping = unicode::byte::ISO_8859_15;     mappingDirectly = false; break;
+        case format::ISO_8859_16:     mapping = unicode::byte::ISO_8859_16;     mappingDirectly = false; break;
+        case format::ISO_8859_1_1987: mapping = unicode::byte::ISO_8859_1_1987; mappingDirectly = false; break;
+        case format::ISO_8859_2_1987: mapping = unicode::byte::ISO_8859_2_1987; mappingDirectly = false; break;
+        case format::ISO_8859_3_1988: mapping = unicode::byte::ISO_8859_3_1988; mappingDirectly = false; break;
+        case format::ISO_8859_4_1988: mapping = unicode::byte::ISO_8859_4_1988; mappingDirectly = false; break;
+        case format::ISO_8859_5_1988: mapping = unicode::byte::ISO_8859_5_1988; mappingDirectly = false; break;
+        case format::ISO_8859_6_1987: mapping = unicode::byte::ISO_8859_6_1987; mappingDirectly = false; break;
+        case format::ISO_8859_6_E:    mapping = unicode::byte::ISO_8859_6_1987; mappingDirectly = false; break;
+        case format::ISO_8859_6_I:    mapping = unicode::byte::ISO_8859_6_1987; mappingDirectly = false; break;
+        case format::ISO_8859_7_1987: mapping = unicode::byte::ISO_8859_7_1987; mappingDirectly = false; break;
+        case format::ISO_8859_8_1988: mapping = unicode::byte::ISO_8859_8_1988; mappingDirectly = false; break;
+        case format::ISO_8859_8_E:    mapping = unicode::byte::ISO_8859_8_1988; mappingDirectly = false; break;
+        case format::ISO_8859_8_I:    mapping = unicode::byte::ISO_8859_8_1988; mappingDirectly = false; break;
+        case format::ISO_8859_9_1989: mapping = unicode::byte::ISO_8859_9_1989; mappingDirectly = false; break;
+        case format::KOI8_R:          mapping = unicode::byte::KOI8_R;          mappingDirectly = false; break;
+        case format::KOI8_U:          mapping = unicode::byte::KOI8_U;          mappingDirectly = false; break;
+        case format::KZ_1048:         mapping = unicode::byte::KZ_1048;         mappingDirectly = false; break;
+        case format::MACINTOSH:       mapping = unicode::byte::MACINTOSH;       mappingDirectly = false; break;
+        case format::PTCP154:         mapping = unicode::byte::PTCP154;         mappingDirectly = false; break;
+        case format::TIS_620:         mapping = unicode::byte::TIS_620;         mappingDirectly = false; break;
+        case format::WINDOWS_1250:    mapping = unicode::byte::WINDOWS_1250;    mappingDirectly = false; break;
+        case format::WINDOWS_1251:    mapping = unicode::byte::WINDOWS_1251;    mappingDirectly = false; break;
+        case format::WINDOWS_1252:    mapping = unicode::byte::WINDOWS_1252;    mappingDirectly = false; break;
+        case format::WINDOWS_1253:    mapping = unicode::byte::WINDOWS_1253;    mappingDirectly = false; break;
+        case format::WINDOWS_1254:    mapping = unicode::byte::WINDOWS_1254;    mappingDirectly = false; break;
+        case format::WINDOWS_1255:    mapping = unicode::byte::WINDOWS_1255;    mappingDirectly = false; break;
+        case format::WINDOWS_1256:    mapping = unicode::byte::WINDOWS_1256;    mappingDirectly = false; break;
+        case format::WINDOWS_1257:    mapping = unicode::byte::WINDOWS_1257;    mappingDirectly = false; break;
+        case format::WINDOWS_1258:    mapping = unicode::byte::WINDOWS_1258;    mappingDirectly = false; break;
+        case format::WINDOWS_874:     mapping = unicode::byte::WINDOWS_874;     mappingDirectly = false; break;
+
+        case format::IBM00924: mapping = unicode::byte::IBM00924; mappingDirectly = true; break;
+        case format::IBM891: mapping = unicode::byte::IBM891; mappingDirectly = true; break;
+        case format::IBM903: mapping = unicode::byte::IBM903; mappingDirectly = true; break;
+        case format::IEC_P27_1: mapping = unicode::byte::IEC_P27_1; mappingDirectly = true; break;
+        case format::INIS: mapping = unicode::byte::INIS; mappingDirectly = true; break;
+        case format::ISO_11548_1: mapping = unicode::byte::ISO_11548_1; mappingDirectly = true; break;
+        // UPDATE (Lapys) -> Remaining unverified registered byte sets: AMIGA_1251, CSA_Z243_4_1985_GR, IBM_SYMBOLS, LATIN_LAP, T_101_G2, VIDEOTEX_SUPPL and OSD_EBCDIC_DF0x.
+        // UPDATE (Lapys) -> Resolve separate byte repertoires or documented aliases for the ISO_8859_*_WINDOWS_* variants and ISO_8859_SUPP instead of silently inheriting the wrong Latin table.
+        case format::BS_VIEWDATA: mapping = unicode::byte::BS_VIEWDATA; mappingDirectly = true; break;
+        case format::DK_US: mapping = unicode::byte::DK_US; mappingDirectly = true; break;
+        case format::ISO_646_BASIC_1983: mapping = unicode::byte::ISO_646_BASIC_1983; mappingDirectly = true; break;
+        case format::JUS_I_B1_003_MAC: mapping = unicode::byte::JUS_I_B1_003_MAC; mappingDirectly = true; break;
+        case format::JUS_I_B1_003_SERB: mapping = unicode::byte::JUS_I_B1_003_SERB; mappingDirectly = true; break;
+        case format::NATS_DANO_ADD: mapping = unicode::byte::NATS_DANO_ADD; mappingDirectly = true; break;
+        case format::NATS_SEFI_ADD: mapping = unicode::byte::NATS_SEFI_ADD; mappingDirectly = true; break;
+        case format::US_DK: mapping = unicode::byte::US_DK; mappingDirectly = true; break;
+        // UPDATE (Lapys) -> Locate the original X_DIN_66303 registration before assigning its national-use graphic positions.
+        case format::ISO_646_IRV_1983: mapping = unicode::byte::ISO_646_IRV_1983; mappingDirectly = true; break;
+
+        default:;
+      }
+
+      if ((CATEGORY_ASCII == category or format::TSCII == encoding) and (0u != state.decoder.scalars.count and NULL != decodeState)) {
+        state.decoder.characterCount = 1u;
+        return state.decoder.scalars.pending[--state.decoder.scalars.count];
+      }
+
+      if (STRATEGY_FORMAT_BOCU_1 == strategy or STRATEGY_FORMAT_HZ_GB_2312 == strategy or
+          STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
+          STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
+          STRATEGY_FORMAT_ISO_2022_KR == strategy or STRATEGY_FORMAT_KOI7_SWITCHED == strategy or
+          STRATEGY_FORMAT_SCSU == strategy) {
+        if (NULL == decodeState) state.reset(&state::decoder, encoding);
+        width = next(encoding, character, length, &state);
+        if (width >= state::UNSUPPORTED) return width;
+        return 0u == state.decoder.characterCount ? state::COMMANDED : state.decoder.unicode;
+      }
+
+      // UPDATE (Lapys) -> A default byte grammar does not supply Unicode mappings: complete both directions for every declared format that still reaches this unsupported branch.
+      if (CATEGORY == category and format::TSCII != encoding and NULL == mapping)
+      return state::UNSUPPORTED;
+
+      if (NULL == decodeState)
+        state.reset(&state::decoder, encoding);
+
+      width = next(encoding, character, length, &state);
+
+      if (width >= state::UNSUPPORTED) return width;
+      if (0u == state.decoder.characterCount)  return state::COMMANDED; // ->> BOM/ Shift command, not a Unicode scalar; Retry at the updated offset
+
+      // ->> T.61 and ANSI X3.110 use a prefix byte followed by a Latin base, not a standalone combining-mark character.
+      // UPDATE (Lapys) -> Verify which non-precomposed accent+base combinations are actually assigned in each published T.61/ANSI repertoire before using the sequence-result API for decomposed output.
+      if (STRATEGY_ACCENT_PREFIX == strategy) {
+        ::uint_least32_t value = 0xFFFFu;
+        if (2u == width) {
+          struct unicode::multibyte const* entries = format::T_61_8BIT == encoding ? unicode::multibyte::T_61_8BIT : unicode::multibyte::ANSI_X3_110_1983;
+          ::std::size_t const count = format::T_61_8BIT == encoding ? sizeof unicode::multibyte::T_61_8BIT / sizeof(struct unicode::multibyte) : sizeof unicode::multibyte::ANSI_X3_110_1983 / sizeof(struct unicode::multibyte);
+          ::uint_least32_t const key = (static_cast< ::uint_least32_t>(character[0]) << 8u) | character[1];
+          ::std::size_t begin = 0u, end = count;
+          while (begin < end) {
+            ::std::size_t const middle = begin + (end - begin) / 2u;
+            if (entries[middle].sequence < key) begin = middle + 1u;
+            else end = middle;
+          }
+          if (begin != count and key == entries[begin].sequence) value = entries[begin].scalar;
+        } else value = mapping[character[0]];
+        if (0xFFFFu == value) {
+          state.decoder.characterCount = 0u;
+          state.decoder.invalidCount = width;
+          state.decoder.offset = position;
+          return state::MALFORMED;
+        }
+        return value;
+      }
+
+      // ...
+      if (NULL != mapping) {
+        unsigned char    const byte   = character[0];
+        ::uint_least16_t const unicode = byte >= 128u or mappingDirectly ? mapping[byte - (mappingDirectly ? 0u : 128u)] : byte;
+
+        // ...
+        if (unicode == 0xFFFFu) {
+          state.decoder.characterCount = 0u;
+          state.decoder.invalidCount   = 1u;
+          state.decoder.offset         = position;
+
+          return state::MALFORMED;
+        }
+
+        state.decoder.characterCount = 1u;
+        return unicode;
+      }
+
+      // ->> TSCII multi-scalar byte mappings are collected by the public decode() sequence API.
+      if (format::TSCII == encoding) {
+        unsigned char                 pendingCount = 0u;
+        ::uint_least16_t const *const sequence     = unicode::byte::TSCII[character[0]];
+
+        // ...
+        if (*sequence == 0xFFFFu) {
+          state.decoder.characterCount = 0u;
+          state.decoder.invalidCount   = 1u;
+          state.decoder.offset         = position;
+
+          return state::MALFORMED;
+        }
+
+        for (::std::size_t index = 1u; index != sizeof unicode::byte::TSCII[0] / sizeof unicode::byte::TSCII[0][0]; ++index)
+        pendingCount += 0u != sequence[index];
+
+        if (0u != pendingCount and NULL == decodeState)
+        return state::UNSUPPORTED;
+
+        state.decoder.characterCount = 1u;
+        state.decoder.scalars.count  = pendingCount;
+
+        for (unsigned char index = 0u; index != pendingCount; ++index)
+        state.decoder.scalars.pending[index] = sequence[pendingCount - index];
+
+        return *sequence;
+      }
+
+      if (CATEGORY_ASCII == category or CATEGORY_DOUBLE_94 == category) {
+        struct unicode::multibyte const *entries          = NULL;
+        ::std::size_t                    entriesLength    = 0u;
+        ::uint_least32_t                 pendingScalars[] = {0x000000u};
+        ::uint_least32_t                 unicode           = 0xFFFFFFFFu;
+
+        // ...
+        if (1u == width and 0x80u == character[0] and ((STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) or format::GBK == encoding)) return 0x20ACu;
+        if (1u == width and 0x80u == character[0] and (format::SHIFT_JIS == encoding or format::WINDOWS_31J == encoding)) return 0x0080u;
+        if (1u == width and character[0] >= 0xA1u and character[0] <= 0xDFu and (format::SHIFT_JIS == encoding or format::WINDOWS_31J == encoding)) return 0xFF61u + character[0] - 0xA1u;
+        if (2u == width and 0xA3u == character[0] and 0xA0u == character[1] and format::GBK == encoding) return 0x3000u; // ->> WHATWG compatibility; GB18030's own repertoire maps U+E5E5.
+        if (format::US_ASCII == encoding or (character[0] < 0x80u and width == 1u))
+        return character[0];
+
+        switch (encoding) {
+          case format::BIG5:           entries = unicode::multibyte::BIG5;        entriesLength = sizeof unicode::multibyte::BIG5        / sizeof(struct unicode::multibyte); break;
+          case format::BIG5_HKSCS:     entries = unicode::multibyte::BIG5_HKSCS;  entriesLength = sizeof unicode::multibyte::BIG5_HKSCS  / sizeof(struct unicode::multibyte); break;
+          case format::CP51932:        entries = unicode::multibyte::CP51932;     entriesLength = sizeof unicode::multibyte::CP51932     / sizeof(struct unicode::multibyte); break;
+          case format::EUC_JP:         entries = unicode::multibyte::EUC_JP;      entriesLength = sizeof unicode::multibyte::EUC_JP      / sizeof(struct unicode::multibyte); break;
+          case format::EUC_KR:         entries = unicode::multibyte::EUC_KR;      entriesLength = sizeof unicode::multibyte::EUC_KR      / sizeof(struct unicode::multibyte); break;
+          case format::EUC_TW:         entries = unicode::multibyte::EUC_TW;      entriesLength = sizeof unicode::multibyte::EUC_TW      / sizeof(struct unicode::multibyte); break;
+          case format::GB18030: case format::GB18030_2005: case format::GB18030_2022:        entries = unicode::multibyte::GB18030;     entriesLength = sizeof unicode::multibyte::GB18030     / sizeof(struct unicode::multibyte); break;
+          case format::GB2312:         entries = unicode::multibyte::GB2312;      entriesLength = sizeof unicode::multibyte::GB2312      / sizeof(struct unicode::multibyte); break;
+          case format::GBK:            entries = unicode::multibyte::GBK;         entriesLength = sizeof unicode::multibyte::GBK         / sizeof(struct unicode::multibyte); break;
+          case format::JOHAB:          entries = unicode::multibyte::JOHAB;       entriesLength = sizeof unicode::multibyte::JOHAB       / sizeof(struct unicode::multibyte); break;
+          case format::SHIFT_JIS:      entries = unicode::multibyte::SHIFT_JIS;   entriesLength = sizeof unicode::multibyte::SHIFT_JIS   / sizeof(struct unicode::multibyte); break;
+          case format::WINDOWS_31J:    entries = unicode::multibyte::WINDOWS_31J; entriesLength = sizeof unicode::multibyte::WINDOWS_31J / sizeof(struct unicode::multibyte); break;
+          case format::WINDOWS_949:    entries = unicode::multibyte::WINDOWS_949; entriesLength = sizeof unicode::multibyte::WINDOWS_949 / sizeof(struct unicode::multibyte); break;
+          case format::GB_2312_80:     entries = unicode::multibyte::GB2312;      entriesLength = sizeof unicode::multibyte::GB2312      / sizeof(struct unicode::multibyte); break;
+          case format::JIS_C6226_1978: entries = unicode::multibyte::JIS_C6226_1978; entriesLength = sizeof unicode::multibyte::JIS_C6226_1978 / sizeof(struct unicode::multibyte); break;
+          // UPDATE (Lapys) -> JIS 1983 and JIS X 0212 use the EUC-JP planes; audit variant glyph identities separately from code-point assignments.
+          case format::JIS_C6226_1983: entries = unicode::multibyte::EUC_JP;      entriesLength = sizeof unicode::multibyte::EUC_JP      / sizeof(struct unicode::multibyte); break;
+          case format::JIS_X0212_1990: entries = unicode::multibyte::EUC_JP;      entriesLength = sizeof unicode::multibyte::EUC_JP      / sizeof(struct unicode::multibyte); break;
+          case format::KS_C_5601_1987: entries = unicode::multibyte::EUC_KR;      entriesLength = sizeof unicode::multibyte::EUC_KR      / sizeof(struct unicode::multibyte); break;
+          default:;
+        }
+
+        if ((STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) and width == 4u) {
+          ::std::size_t          beginIndex    = 0u;
+          ::std::size_t          endIndex      = sizeof unicode::gb18030::GB18030 / sizeof(struct unicode::gb18030);
+          ::uint_least32_t const sequenceIndex = (
+            ((static_cast< ::uint_least32_t>(character[0]) - 0x81u) * 10u  * 126u * 10u) +
+            ((static_cast< ::uint_least32_t>(character[1]) - 0x30u) * 126u * 10u) +
+            ((static_cast< ::uint_least32_t>(character[2]) - 0x81u) * 10u) +
+            ((static_cast< ::uint_least32_t>(character[3]) - 0x30u) * 1u)
+          );
+
+          // ...
+          while (beginIndex < endIndex) {
+            ::std::size_t const midpointIndex = beginIndex + (endIndex - beginIndex) / 2u;
+
+            if (sequenceIndex > unicode::gb18030::GB18030[midpointIndex].end) beginIndex = midpointIndex + 1u;
+            else                                                              endIndex   = midpointIndex;
+          }
+
+          if (7457u == sequenceIndex) unicode = 0xE7C7u;
+          else if (beginIndex != sizeof unicode::gb18030::GB18030 / sizeof(struct unicode::gb18030) and sequenceIndex >= unicode::gb18030::GB18030[beginIndex].begin)
+          unicode = (unicode::gb18030::GB18030[beginIndex].scalar + sequenceIndex) - unicode::gb18030::GB18030[beginIndex].begin;
+
+          if (STRATEGY_FORMAT_GB18030_2022 == strategy) {
+            for (::std::size_t index = 0u; index != sizeof unicode::gb18030::FOUR_BYTE / sizeof(struct unicode::gb18030); ++index)
+            if (sequenceIndex == unicode::gb18030::FOUR_BYTE[index].key) {
+              unicode = unicode::gb18030::FOUR_BYTE[index].current;
+              break;
+            }
+          }
+        }
+
+        else if (NULL != entries) {
+          ::std::size_t    beginIndex  = 0u;
+          ::std::size_t    endIndex    = entriesLength;
+          ::uint_least32_t sequenceKey = 0u;
+
+          // ...
+          switch (encoding) {
+            case format::GB_2312_80: case format::JIS_C6226_1978: case format::JIS_C6226_1983: case format::JIS_X0212_1990: case format::KS_C_5601_1987: {
+              if (format::JIS_X0212_1990 == encoding)
+              sequenceKey = 0x8Fu;
+
+              for (::std::size_t index = 0u; index != width; ++index)
+              sequenceKey = (sequenceKey << 8u) | (character[index] + 0x80u);
+            } break;
+
+            default: {
+              for (::std::size_t index = 0u; index != width; ++index)
+              sequenceKey = (sequenceKey << 8u) | character[index];
+            }
+          }
+
+          while (beginIndex < endIndex) {
+            ::std::size_t const midpointIndex = beginIndex + (endIndex - beginIndex) / 2u;
+
+            if (entries[midpointIndex].sequence < sequenceKey) beginIndex = midpointIndex + 1u;
+            else                                               endIndex   = midpointIndex;
+          }
+
+          if (beginIndex != entriesLength and entries[beginIndex].sequence == sequenceKey) {
+            unicode = entries[beginIndex].scalar;
+            if (STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy) {
+              for (::std::size_t index = 0u; index != sizeof unicode::gb18030::TWO_BYTE / sizeof(struct unicode::gb18030); ++index)
+              if (sequenceKey == unicode::gb18030::TWO_BYTE[index].key) {
+                unicode = STRATEGY_FORMAT_GB18030_2005 == strategy ? unicode::gb18030::TWO_BYTE[index].previous : unicode::gb18030::TWO_BYTE[index].current;
+                break;
+              }
+            }
+
+            // ->> GNU iconv reports exactly four Big5-HKSCS byte pairs with two-scalar Unicode output.
+            if (format::BIG5_HKSCS == encoding) {
+              // ->> Yields U+00CA followed by U+0304 (combining macron) or U+030C (combining caron)
+              if (0x00008862u == sequenceKey) pendingScalars[0] = 0x000304u;
+              if (0x00008864u == sequenceKey) pendingScalars[0] = 0x00030Cu;
+
+              // ... ->> Yields U+00EA followed by the same respective combining marks
+              if (0x000088A3u == sequenceKey) pendingScalars[0] = 0x000304u;
+              if (0x000088A5u == sequenceKey) pendingScalars[0] = 0x00030Cu;
+            }
+          }
+        }
+
+        // ->> Shift_JIS Windows EUDC: 0xF040–0xF9FC, excluding invalid trailing bytes.
+        if (0xFFFFFFFFu == unicode and 2u == width and (format::SHIFT_JIS == encoding or format::WINDOWS_31J == encoding)) {
+          if (character[0] >= 0xF0u and character[0] <= 0xF9u) {
+            ::uint_least32_t const pointer = (static_cast< ::uint_least32_t>(character[0]) - 0xC1u) * 188u + (static_cast< ::uint_least32_t>(character[1]) - (character[1] < 0x7Fu ? 0x40u : 0x41u));
+            if (pointer >= 8836u and pointer <= 10715u) unicode = 0xE000u + pointer - 8836u;
+          }
+        }
+
+        // ...
+        if (unicode == 0xFFFFFFFFu) {
+          state.decoder.characterCount = 0u;
+          state.decoder.invalidCount   = width;
+          state.decoder.offset         = position;
+
+          return state::MALFORMED;
+        }
+
+        if (0x000000u != pendingScalars[0]) {
+          if (NULL == decodeState) {
+            state.decoder.characterCount = 0u;
+            state.decoder.offset         = position;
+
+            return state::UNSUPPORTED;
+          }
+
+          state.decoder.scalars.count      = 1u;
+          state.decoder.scalars.pending[0] = pendingScalars[0];
+        }
+
+        return unicode;
+      }
+
+      switch (strategy) {
+        case STRATEGY_FORMAT_CESU_8: case STRATEGY_FORMAT_UTF_8: {
+          union {
+            ::uint_least16_t         unicode; // ->> UTF-8 decoded three-byte scalars
+            union state::utf16 units;  // ->> CESU-8 decoded surrogates
+          };
+
+          // ...
+          if (width == 1u) return character[0];
+          if (width == 2u) return ((character[0] & 0x1Fu) << 6u) | ((character[1] & 0x3Fu) << 0u);
+
+          unicode = ((character[0] & 0x0Fu) << 12u) | ((character[1] & 0x3Fu) << 6u) | ((character[2] & 0x3Fu) << 0u);
+
+          if (width == 3u) return unicode;
+          if (width == 4u) return ((static_cast< ::uint_least32_t>(character[0] & 0x07u)) << 18u) | ((static_cast< ::uint_least32_t>(character[1] & 0x3Fu)) << 12u) | ((static_cast< ::uint_least32_t>(character[2]) & 0x3Fu) << 6u) | ((static_cast< ::uint_least32_t>(character[3]) & 0x3Fu) << 0u);
+
+          units.surrogate.high = unicode; // ->> C++17+ standard
+          units.surrogate.low  = ((character[3] & 0x0Fu) << 12u) | ((character[4] & 0x3Fu) << 6u) | ((character[5] & 0x3Fu) << 0u);
+
+          return ((static_cast< ::uint_least32_t>(units.surrogate.high) - 0xD800u) << 10u) + ((static_cast< ::uint_least32_t>(units.surrogate.low) - 0xDC00u) << 0u) + 0x10000u;
+        } break;
+
+        // UPDATE (Lapys) -> Enforce the remaining historical repertoire restrictions for ISO_10646_J_1 and IBM Unicode variants; UCS-Basic and Unicode-Latin1 are restricted below.
+        case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: {
+          union state::utf16 const units = {
+            static_cast< ::uint_least16_t>(ENDIAN_BIG == state.endianness ? (character[0] << 8u) | (character[1] << 0u) : (character[0] << 0u) | (character[1] << 8u)),
+            static_cast< ::uint_least16_t>(4u == width ? (ENDIAN_BIG == state.endianness ? (character[2] << 8u) | (character[3] << 0u) : (character[2] << 0u) | (character[3] << 8u)) : 0)
+          };
+
+          // ...
+          if (width == 2u) {
+            // ->> IANA's UCS-Basic and Unicode-Latin1 are explicit subsets of UCS-2.
+            if ((format::ISO_10646_UCS_BASIC == encoding and units.surrogate.high > 0x007Fu) or
+                (format::ISO_10646_UNICODE_LATIN1 == encoding and units.surrogate.high > 0x00FFu))
+              return state::UNSUPPORTED;
+            return units.surrogate.high;
+          }
+
+          state.decoder.utf16 = units;
+          return ((static_cast< ::uint_least32_t>(units.surrogate.high) - 0xD800u) << 10u) + ((static_cast< ::uint_least32_t>(units.surrogate.low) - 0xDC00u) << 0u) + 0x10000u;
+        } break;
+
+        case STRATEGY_FORMAT_UCS_4: case STRATEGY_FORMAT_UTF_32: case STRATEGY_FORMAT_UTF_32BE: case STRATEGY_FORMAT_UTF_32LE: {
+          return ENDIAN_BIG == state.endianness
+          ? (static_cast< ::uint_least32_t>(character[0]) << 24u) | (static_cast< ::uint_least32_t>(character[1]) << 16u) | (static_cast< ::uint_least32_t>(character[2]) << 8u)  | (static_cast< ::uint_least32_t>(character[3]) << 0u)
+          : (static_cast< ::uint_least32_t>(character[0]) << 0u)  | (static_cast< ::uint_least32_t>(character[1]) << 8u)  | (static_cast< ::uint_least32_t>(character[2]) << 16u) | (static_cast< ::uint_least32_t>(character[3]) << 24u);
+        } break;
+
+        case STRATEGY_FORMAT_UTF_7:
+        case STRATEGY_FORMAT_UTF_7_IMAP: {
+          if ((width == 1u) or (width == 2u and character[1] == '-')) return character[0];
+          if (state.decoder.characterCount > 1u and NULL == decodeState)     return state::UNSUPPORTED;
+
+          state.decoder.offset              = position;
+          state.decoder.utf7.bitCount     = 0u;
+          state.decoder.utf7.bitBuffer    = 0u;
+          state.decoder.utf7.byteCount    = width;
+          state.decoder.utf7.offset       = 1u;
+          state.decoder.utf7.pendingCount = state.decoder.characterCount;
+
+          return utf7::shifted(character, encoding, &state);
+        } break;
+
+        default:;
+      }
+
+      state.endianness = endianness;
+      return state::UNSUPPORTED;
+    }
+  };
+
+  struct state cursor;
+  ::std::size_t count = 0u;
+  ::std::size_t result = 0u;
+  ::std::size_t const length = byteLength;
+
+  if (NULL != decodeState) cursor = *decodeState;
+  else cursor.reset(&state::decoder, encoding);
+
+  result = scalar_decoder::one(character, encoding, length, &cursor);
+  if (state::COMMANDED == result) {
+    if (NULL != scalars and NULL != decodeState) *decodeState = cursor;
+    return 0u;
+  }
+  if (result >= state::UNSUPPORTED) {
+    if (NULL != scalars and NULL != decodeState) *decodeState = cursor;
+    return result;
+  }
+
+  if (NULL != scalars) scalars[count] = static_cast< ::uint_least32_t>(result);
+  ++count;
+
+  // --> TSCII and Big5-HKSCS may map one encoded character to multiple scalars.
+  if (format::TSCII == encoding or format::BIG5_HKSCS == encoding) {
+    while (0u != cursor.decoder.scalars.count) {
+      ::uint_least32_t const unicode = cursor.decoder.scalars.pending[--cursor.decoder.scalars.count];
+      if (NULL != scalars) scalars[count] = unicode;
+      ++count;
+    }
+  }
+
+  // --> One Base64-shifted UTF-7 run may contain multiple UTF-16 code points.
+  if (format::UTF_7 == encoding or format::UTF_7_IMAP == encoding) {
+    while (0u != cursor.decoder.utf7.pendingCount) {
+      result = scalar_decoder::one(character, encoding, length, &cursor);
+      if (result >= state::UNSUPPORTED) return result;
+      if (NULL != scalars) scalars[count] = static_cast< ::uint_least32_t>(result);
+      ++count;
+    }
+  }
+
+  cursor.decoder.characterCount = count;
+  if (NULL != scalars and NULL != decodeState) *decodeState = cursor;
+  return count;
+}
+
+extern "C" ::std::size_t bytelength(enum format::encoding const encoding, unsigned char const text[], struct state* const state = NULL) /* noexcept */ {
+  ::std::size_t     length   = 0u;
+  enum policy const strategy = format::strategy(encoding);
+
+  // ... ->> Find the encoded terminator without decoding characters
+  if (STRATEGY_FORMAT_SCSU == strategy)
+  for (bool unicoded = NULL != state and 0u != (state -> status & state::SCSU_UNICODE); ; ) {
+    unsigned char width = 1u;
+
+    // ...
+    if (unicoded) {
+      if (0x00u == text[length + 0u] and 0x00u == text[length + 1u])
+      break;
+
+      else if (text[length] == 0xF0u)                             width = 3u;
+      else if (text[length] == 0xF1u)                           { width = 3u; unicoded = false; }
+      else if (text[length] >= 0xE0u and text[length] <= 0xE7u) { width = 1u; unicoded = false; }
+      else if (text[length] >= 0xE8u and text[length] <= 0xEFu) { width = 2u; unicoded = false; }
+      else                                                        width = 2u;
+    }
+
+    else {
+      if (0x00u == text[length])
+      break;
+
+      else if ((text[length] == 0x0Fu))                                                                                unicoded = true;
+      else if ((text[length] == 0x0Bu)                           or (text[length] == 0x0Eu))                           width    = 3u;
+      else if ((text[length] >= 0x01u and text[length] <= 0x08u) or (text[length] >= 0x18u and text[length] <= 0x1Fu)) width    = 2u;
+    }
+
+    if (length >= state::UNSUPPORTED - width)
+    return state::INSUFFICIENT;
+
+    length += width;
+  }
+
+  else
+  for (struct /* final */ {
+    unsigned char       value[6]; // --> format::maximum<encoding>::value
+    ::std::size_t const width;
+  } shift = {"\0", nul(encoding, shift.value) % (state::UNSUPPORTED + 1u)}; ; ) {
+    if (0     == ::std::memcmp(&text[length], shift.value, shift.width))                                         break;
+    if (0x00u == text[length] and (STRATEGY_FORMAT_UTF_7 == strategy or STRATEGY_FORMAT_UTF_7_IMAP == strategy)) break;
+
+    if (length >= state::UNSUPPORTED - shift.width)
+    return state::INSUFFICIENT;
+
+    length += shift.width;
+  }
+
+  return length;
+}
+
+extern "C" ::std::size_t bom(enum format::encoding encoding, unsigned char bom[], ::std::size_t const capacity = 0u, enum policy const endianness = ENDIAN_LITTLE) /* noexcept */ {
+  switch (encoding) {
+    case format::UTF_16: switch (endianness) { case ENDIAN_BIG: encoding = format::UTF_16BE; break; case ENDIAN_LITTLE: encoding = format::UTF_16LE; break; default:; } break;
+    case format::UTF_32: switch (endianness) { case ENDIAN_BIG: encoding = format::UTF_32BE; break; case ENDIAN_LITTLE: encoding = format::UTF_32LE; break; default:; } break;
+    default:;
+  }
+
+  switch (encoding) {
+    case format::UTF_7:    { unsigned char const sequence[] = {'+', '/', 'v', '8', '-'};    return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
+    case format::UTF_8:    { unsigned char const sequence[] = {0xEFu, 0xBBu, 0xBFu};        return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
+    case format::UTF_16BE: { unsigned char const sequence[] = {0xFEu, 0xFFu};               return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
+    case format::UTF_16LE: { unsigned char const sequence[] = {0xFFu, 0xFEu};               return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
+    case format::UTF_32BE: { unsigned char const sequence[] = {0x00u, 0x00u, 0xFEu, 0xFFu}; return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
+    case format::UTF_32LE: { unsigned char const sequence[] = {0xFFu, 0xFEu, 0x00u, 0x00u}; return not capacity or capacity >= sizeof sequence ? (void) (NULL != bom ? ::std::memcpy(bom, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
+    default:;
+  }
+
+  return state::UNSUPPORTED;
 }
 
 /* Main */

@@ -877,7 +877,7 @@ struct unicode::gb18030 const unicode::gb18030::GB18030[] = {{0u, 35u, 0x000080u
 // ->> TWO_BYTE repairs legacy Python/GB18030-2000 mappings shared by the 2005 and 2022 editions.
 // ->> FOUR_BYTE records 18 actual changes: prior (2005) and current (2022) assignments.
 // ->> WHATWG's A3A0 -> U+3000 substitution is not used by these national-standard profiles.
-struct unicode::gb18030_revision const unicode::gb18030_revision::TWO_BYTE[] = {
+struct unicode::gb18030 const unicode::gb18030::TWO_BYTE[] = {
 {0x0000A6D9u, 0x00E78Du, 0x00FE10u}, {0x0000A6DAu, 0x00E78Eu, 0x00FE12u},
   {0x0000A6DBu, 0x00E78Fu, 0x00FE11u}, {0x0000A6DCu, 0x00E790u, 0x00FE13u}, {0x0000A6DDu, 0x00E791u, 0x00FE14u},
   {0x0000A6DEu, 0x00E792u, 0x00FE15u}, {0x0000A6DFu, 0x00E793u, 0x00FE16u}, {0x0000A6ECu, 0x00E794u, 0x00FE17u},
@@ -886,7 +886,7 @@ struct unicode::gb18030_revision const unicode::gb18030_revision::TWO_BYTE[] = {
   {0x0000FE67u, 0x00E82Cu, 0x009FB7u}, {0x0000FE6Du, 0x00E832u, 0x009FB8u}, {0x0000FE7Eu, 0x00E843u, 0x009FB9u},
   {0x0000FE90u, 0x00E854u, 0x009FBAu}, {0x0000FEA0u, 0x00E864u, 0x009FBBu}
 };
-struct unicode::gb18030_revision const unicode::gb18030_revision::FOUR_BYTE[] = {
+struct unicode::gb18030 const unicode::gb18030::FOUR_BYTE[] = {
   {0x00004A71u, 0x009FB4u, 0x00E81Eu}, {0x00004A72u, 0x009FB5u, 0x00E826u}, {0x00004A73u, 0x009FB6u, 0x00E82Bu},
   {0x00004A74u, 0x009FB7u, 0x00E82Cu}, {0x00004A75u, 0x009FB8u, 0x00E832u}, {0x00004A76u, 0x009FB9u, 0x00E843u},
   {0x00004A77u, 0x009FBAu, 0x00E854u}, {0x00004A78u, 0x009FBBu, 0x00E864u}, {0x000098A4u, 0x00FE10u, 0x00E78Du},
