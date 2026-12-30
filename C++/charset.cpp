@@ -51,7 +51,7 @@ enum policy {
   STRATEGY_FORMAT_WINDOWS_949      // ->> Unified Hangul Code (UHC) extended two-byte rows
 };
 
-// --- CITE (Lapys) -> IANA character-set registry: https://www.iana.org/assignments/character-sets/
+// --- CITE (Lapys) -> IANA character-set registry: https://iana.org/assignments/character-sets/
 struct format /* final */ {
   enum encoding /* : unsigned char:8 */ {
     ADOBE_STANDARD_ENCODING,        // ->> Adobe-Standard-Encoding;        8 bits             per 1                                                (8-bit or greater) byte(s)
@@ -622,7 +622,7 @@ struct unicode /* final */ {
     ::uint_least16_t base, mark, scalar;
   };
 };
-  /* ... ->> Unicode: Big-endian concatenations of encoded bytes */
+  /* ... ->> Big-endian concatenations of encoded bytes */
   #include "charset.hpp"
 
 /* ... ->> Characters are either Unicode scalars or multibyte code units */
@@ -637,427 +637,46 @@ extern "C" {
                        next      (enum format::encoding, unsigned char const[], ::std::size_t,                     struct state*) /* noexcept */;
 }
 
-// --- CITE (Lapys) -> UTF-7: https://www.rfc-editor.org/rfc/rfc2152.html; modified UTF-7: https://www.rfc-editor.org/rfc/rfc3501.html#section-5.1.3
 extern "C" ::std::size_t nul(enum format::encoding const encoding, unsigned char nul[], ::std::size_t const capacity = 0u) /* noexcept */ {
   switch (format::strategy(encoding)) {
     case STRATEGY_DOUBLE_94:                                                                                               return state::UNSUPPORTED;
-    case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: return not capacity or capacity >= 2u           ? (void) (NULL != nul ? ::std::memset(nul, 0x00u, 2u)           : NULL), 2u           : state::INSUFFICIENT;
-    case STRATEGY_FORMAT_UCS_4: case STRATEGY_FORMAT_UTF_32: case STRATEGY_FORMAT_UTF_32BE: case STRATEGY_FORMAT_UTF_32LE: return not capacity or capacity >= 4u           ? (void) (NULL != nul ? ::std::memset(nul, 0x00u, 4u)           : NULL), 4u           : state::INSUFFICIENT;
-    case STRATEGY_FORMAT_UTF_7:      { unsigned char const sequence[] = {'+', 'A', 'A', 'A', '-'};                            return not capacity or capacity >= sizeof sequence ? (void) (NULL != nul ? ::std::memcpy(nul, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    case STRATEGY_FORMAT_UTF_7_IMAP: { unsigned char const sequence[] = {'&', 'A', 'A', 'A', '-'};                            return not capacity or capacity >= sizeof sequence ? (void) (NULL != nul ? ::std::memcpy(nul, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break;
-    default:                                                                                                               return                                            (void) (NULL != nul ? ::std::memset(nul, 0x00u, 1u)           : NULL), 1u;
+    case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: return not capacity or capacity >= 2u              ? (void) (NULL != nul ? ::std::memset(nul, 0x00u,    2u)              : NULL), 2u              : state::INSUFFICIENT;
+    case STRATEGY_FORMAT_UCS_4: case STRATEGY_FORMAT_UTF_32: case STRATEGY_FORMAT_UTF_32BE: case STRATEGY_FORMAT_UTF_32LE: return not capacity or capacity >= 4u              ? (void) (NULL != nul ? ::std::memset(nul, 0x00u,    4u)              : NULL), 4u              : state::INSUFFICIENT;
+    case STRATEGY_FORMAT_UTF_7:      { unsigned char const sequence[] = {'+', 'A', 'A', 'A', '-'};                         return not capacity or capacity >= sizeof sequence ? (void) (NULL != nul ? ::std::memcpy(nul, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break; // -@> https://rfc-editor.org/rfc/rfc2152.html
+    case STRATEGY_FORMAT_UTF_7_IMAP: { unsigned char const sequence[] = {'&', 'A', 'A', 'A', '-'};                         return not capacity or capacity >= sizeof sequence ? (void) (NULL != nul ? ::std::memcpy(nul, sequence, sizeof sequence) : NULL), sizeof sequence : state::INSUFFICIENT; } break; // -@> https://rfc-editor.org/rfc/rfc3501.html#section-5.1.3
+    default:                                                                                                               return                                               (void) (NULL != nul ? ::std::memset(nul, 0x00u,    1u)              : NULL), 1u;
   }
 }
 
 extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned char const text[], ::std::size_t const textLength = 0u, struct state* const nextState = NULL) /* noexcept */ {
-  enum /* : unsigned char : 5 */ { STATUS = state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE };
-  typedef struct state nostate;
-
-  ::std::size_t       width      = 0u; // ->> Character length (not text length)
-  struct state       &state      = NULL == nextState ? const_cast<struct state&>(static_cast<struct state const&>(nostate())) : *nextState;
-  enum   policy const strategy   = format::strategy(encoding);
-  unsigned char       status     = state.status;
-  ::std::size_t const length     = not textLength ? bytelength(encoding, text, &state) : textLength;
-  ::std::size_t       invalid    = static_cast< ::std::size_t>(-0);
-  enum policy const   endianness = (
-    format::ISO_10646_J_1 == encoding or STRATEGY_FORMAT_UTF_16BE == strategy or STRATEGY_FORMAT_UTF_32BE == strategy ? ENDIAN_BIG    :
-    STRATEGY_FORMAT_UTF_16LE == strategy or STRATEGY_FORMAT_UTF_32LE == strategy ? ENDIAN_LITTLE :
-    ENDIAN_BIG != state.endianness and ENDIAN_LITTLE != state.endianness         ? ENDIAN_LITTLE : state.endianness
+  enum /* : unsigned char:5 */ { STATUS = state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED | state::ISO_2022_SHIFTED | state::SCSU_UNICODE };
+  ::std::size_t       characterCount = 1u;
+  ::std::size_t       invalid        = 0u;
+  struct state        temporary      = {};
+  struct state       &state          = NULL == nextState ? temporary : *nextState;
+  ::std::size_t const length         = not textLength ? bytelength(encoding, text, &state) : textLength;
+  unsigned char       status         = state.status;
+  enum   policy const strategy       = format::strategy(encoding);
+  ::std::size_t       width          = 0u; // ->> Character length (not text length)
+  enum   policy       endianness     = (
+    STRATEGY_FORMAT_UTF_16BE == strategy or STRATEGY_FORMAT_UTF_32BE == strategy or format::ISO_10646_J_1 == encoding ? ENDIAN_BIG    :
+    STRATEGY_FORMAT_UTF_16LE == strategy or STRATEGY_FORMAT_UTF_32LE == strategy                                      ? ENDIAN_LITTLE :
+    ENDIAN_BIG != state.endianness and ENDIAN_LITTLE != state.endianness                                              ? ENDIAN_LITTLE : state.endianness
   );
 
   // ...
-  if (length >= state::UNSUPPORTED - 0u)
-  return length;
+  if (length >= state::UNSUPPORTED) return length;
+  if (0u == length)                 return state::MALFORMED;
 
-  #if CHAR_BIT != 8
-    if (
-      STRATEGY_FORMAT_BOCU_1        == strategy or STRATEGY_FORMAT_HZ_GB_2312      == strategy                                                                                                                                    or
-      STRATEGY_FORMAT_ISO_2022_CN   == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or STRATEGY_FORMAT_ISO_2022_KR == strategy or
-      STRATEGY_FORMAT_KOI7_SWITCHED == strategy or STRATEGY_FORMAT_SCSU            == strategy                                                                                                                                    or
-      STRATEGY_FORMAT_UTF_7         == strategy or STRATEGY_FORMAT_UTF_7_IMAP      == strategy
-    ) return state::UNSUPPORTED; // ->> Native code units carry one wire octet each
-  #endif
-
-  if (
-    STRATEGY_FORMAT_BOCU_1      == strategy or STRATEGY_FORMAT_HZ_GB_2312      == strategy or
-    STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-    STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2   == strategy or
-    STRATEGY_FORMAT_ISO_2022_KR == strategy or STRATEGY_FORMAT_KOI7_SWITCHED   == strategy or
-    STRATEGY_FORMAT_SCSU        == strategy
-  ) {
-    struct /* final */ {
-      struct state::bocu1   bocu1;
-      struct state::iso2022 iso2022;
-      struct state::scsu    scsu;
-    }                                codec             = {};
-    ::std::size_t                    entryCount        = 0u;
-    struct unicode::multibyte const *entries           = NULL;
-    ::uint_least32_t                 key               = 0u;
-    unsigned char                    nextStatus        = status;
-    bool                             producesCharacter = true;
-    ::std::size_t                    result            = 0u;
-    ::uint_least32_t                 unicode           = 0u;
-    ::std::size_t                    width             = 1u;
-
-    if (NULL == nextState or not state.decoder.stateful) {
-      state.reset(&state::decoder, encoding);
-      nextStatus = state.status;
-    }
-
-    switch (strategy) {
-      case STRATEGY_FORMAT_BOCU_1:                                                                                                                                                    codec.bocu1   = state.decoder.bocu1;   break;
-      case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT: case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2: case STRATEGY_FORMAT_ISO_2022_KR: codec.iso2022 = state.decoder.iso2022; break;
-      case STRATEGY_FORMAT_SCSU:                                                                                                                                                      codec.scsu    = state.decoder.scsu;    break;
-      default:;
-    }
-
-    do {
-      // ->> A complete encoded character/command is required; arbitrary stream chunking is outside this API.
-      if (0u == length) {
-        result = state::MALFORMED;
-        break;
-      }
-
-      if (STRATEGY_FORMAT_BOCU_1 == strategy) {
-        // --- CITE (Lapys) -> Unicode Technical Note #6, BOCU-1: https://www.unicode.org/notes/tn6/
-        enum { TRAILS = 243, POSITIVE_2 = 63 + 43 * TRAILS, NEGATIVE_2 = -64 - 43 * TRAILS,
-               POSITIVE_3 = POSITIVE_2 + 3 * TRAILS * TRAILS, NEGATIVE_3 = NEGATIVE_2 - 3 * TRAILS * TRAILS };
-        // --- CITE (Lapys) -> BOCU-1 trail-byte assignments: https://www.unicode.org/notes/tn6/
-        static unsigned char const special[] = {0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x19u, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu};
-        ::int_least32_t difference = 0;
-        unsigned char const lead = text[0];
-        unsigned trails = 0u;
-
-        if (lead <= 0x20u) {
-          unicode = lead;
-          if (0x20u != lead) codec.bocu1.previous = 0x40u;
-        }
-
-        else if (0xFFu == lead) {
-          codec.bocu1.previous = 0x40u;
-          producesCharacter = false;
-        }
-
-        else {
-          ::int_least32_t candidate;
-
-          if (lead >= 0x50u and lead <= 0xCFu) difference = static_cast< ::int_least32_t>(lead) - 0x90;
-          else if (lead >= 0xD0u and lead <= 0xFAu) { trails = 1u; difference = (lead - 0xD0) * TRAILS + 64; }
-          else if (lead >= 0xFBu and lead <= 0xFDu) { trails = 2u; difference = (lead - 0xFB) * TRAILS * TRAILS + POSITIVE_2 + 1; }
-          else if (0xFEu == lead) { trails = 3u; difference = POSITIVE_3 + 1; }
-          else if (lead >= 0x25u and lead <= 0x4Fu) { trails = 1u; difference = (lead - 0x50) * TRAILS - 64; }
-          else if (lead >= 0x22u and lead <= 0x24u) { trails = 2u; difference = (lead - 0x25) * TRAILS * TRAILS + NEGATIVE_2; }
-          else if (0x21u == lead) { trails = 3u; difference = NEGATIVE_3 - TRAILS * TRAILS * TRAILS; }
-          else { result = state::MALFORMED; break; }
-
-          if (length < 1u + trails) { result = state::MALFORMED; break; }
-          for (unsigned index = 0u; index != trails; ++index) {
-            ::int_least32_t trail = -1;
-            unsigned char const byte = text[index + 1u];
-
-            if (byte >= 0x21u) trail = byte - 0x0Du;
-            else for (unsigned position = 0u; position != sizeof special; ++position) { if (special[position] == byte) { trail = static_cast< ::int_least32_t>(position); break; } }
-
-            if (trail < 0 or trail >= TRAILS) { result = state::MALFORMED; break; }
-            difference += trail * (index + 1u == trails ? 1 : index + 2u == trails ? TRAILS : TRAILS * TRAILS);
-          }
-          if (result >= state::UNSUPPORTED) break;
-          width += trails;
-          candidate = static_cast< ::int_least32_t>(codec.bocu1.previous) + difference;
-          if (candidate < 0 or candidate > 0x10FFFF or (candidate >= 0xD800 and candidate <= 0xDFFF)) { result = state::MALFORMED; break; }
-          unicode = static_cast< ::uint_least32_t>(candidate);
-          if (unicode >= 0x3040u and unicode <= 0x309Fu) codec.bocu1.previous = 0x3070u;
-          else if (unicode >= 0x4E00u and unicode <= 0x9FA5u) codec.bocu1.previous = 0x4E00u + static_cast< ::uint_least32_t>(-NEGATIVE_2);
-          else if (unicode >= 0xAC00u and unicode <= 0xD7A3u) codec.bocu1.previous = (0xAC00u + 0xD7A3u) / 2u;
-          else codec.bocu1.previous = (unicode & ~static_cast< ::uint_least32_t>(0x7Fu)) + 0x40u;
-        }
-      }
-      else if (STRATEGY_FORMAT_SCSU == strategy) {
-        ::std::size_t consumed = 0u;
-        ::uint_least32_t highSurrogate = 0u;
-
-        do {
-          unsigned char const *source = text + consumed;
-          ::std::size_t const remaining = length - consumed;
-          if (0u == remaining) { result = state::MALFORMED; break; }
-          {
-            // --- CITE (Lapys) -> UTS #6, static windows: https://www.unicode.org/reports/tr6/
-            static ::uint_least32_t const staticWindowBases[] = {0x0000u, 0x0080u, 0x0100u, 0x0300u, 0x2000u, 0x2080u, 0x2100u, 0x3000u};
-            unsigned char const command = source[0];
-            bool const unicodeMode = 0u != (nextStatus & state::SCSU_UNICODE);
-            bool defineWindow = false;
-            bool extended = false;
-            unsigned window = 0u;
-
-            if (unicodeMode) {
-              if (command >= 0xE0u and command <= 0xE7u) {
-                window = command - 0xE0u;
-                codec.scsu.index = static_cast<unsigned char>(window);
-                nextStatus &= static_cast<unsigned char>(STATUS ^ state::SCSU_UNICODE);
-                producesCharacter = false;
-              } else if (command >= 0xE8u and command <= 0xEFu) {
-                window = command - 0xE8u; width = 2u; defineWindow = true;
-              } else if (0xF1u == command) { width = 3u; extended = true; }
-              else if (0xF0u == command) { width = 3u; if (remaining >= width) unicode = (static_cast< ::uint_least32_t>(source[1]) << 8u) | source[2]; }
-              else if (0xF2u == command) { result = state::MALFORMED; break; }
-              else {
-                width = 2u;
-                if (remaining >= width) unicode = (static_cast< ::uint_least32_t>(command) << 8u) | source[1];
-              }
-            } else {
-              if (command == 0u or command == 0x09u or command == 0x0Au or command == 0x0Du or (command >= 0x20u and command <= 0x7Fu)) unicode = command;
-              else if (command >= 0x80u) unicode = codec.scsu.windows[codec.scsu.index] + command - 0x80u;
-              else if (command >= 0x01u and command <= 0x08u) {
-                width = 2u;
-                if (remaining >= width) unicode = source[1] >= 0x80u ? codec.scsu.windows[command - 1u] + source[1] - 0x80u : staticWindowBases[command - 1u] + source[1];
-              } else if (command == 0x0Bu) { width = 3u; extended = true; }
-              else if (command == 0x0Eu) { width = 3u; if (remaining >= width) unicode = (static_cast< ::uint_least32_t>(source[1]) << 8u) | source[2]; }
-              else if (command == 0x0Fu) { producesCharacter = false; nextStatus |= state::SCSU_UNICODE; }
-              else if (command >= 0x10u and command <= 0x17u) {
-                producesCharacter = false; codec.scsu.index = static_cast<unsigned char>(command - 0x10u);
-              } else if (command >= 0x18u and command <= 0x1Fu) {
-                width = 2u; defineWindow = true; window = command - 0x18u;
-              } else { result = state::MALFORMED; break; }
-            }
-
-            if (remaining < width) { result = state::MALFORMED; break; }
-            if (defineWindow) {
-              unsigned char const index = source[1];
-              ::uint_least32_t offset = 0u;
-              if (index >= 0x01u and index <= 0x67u) offset = static_cast< ::uint_least32_t>(index) * 0x80u;
-              else if (index >= 0x68u and index <= 0xA7u) offset = static_cast< ::uint_least32_t>(index) * 0x80u + 0xAC00u;
-              else if (index >= 0xF9u) {
-                // --- CITE (Lapys) -> UTS #6, special window offsets: https://www.unicode.org/reports/tr6/
-                static ::uint_least32_t const special[] = {0x00C0u, 0x0250u, 0x0370u, 0x0530u, 0x3040u, 0x30A0u, 0xFF60u};
-                offset = special[index - 0xF9u];
-              } else { result = state::MALFORMED; break; }
-              codec.scsu.windows[window] = offset;
-              codec.scsu.index = static_cast<unsigned char>(window);
-              nextStatus &= static_cast<unsigned char>(STATUS ^ state::SCSU_UNICODE);
-              producesCharacter = false;
-            }
-            if (extended) {
-              unsigned const header = source[1];
-              window = header >> 5u;
-              codec.scsu.windows[window] = 0x10000u + (((header & 0x1Fu) << 8u) | source[2]) * 0x80u;
-              codec.scsu.index = static_cast<unsigned char>(window);
-              nextStatus &= static_cast<unsigned char>(STATUS ^ state::SCSU_UNICODE);
-              producesCharacter = false;
-            }
-          }
-          consumed += width;
-          if (producesCharacter) {
-            if (0u != highSurrogate) {
-              if (unicode < 0xDC00u or unicode > 0xDFFFu) { result = state::MALFORMED; break; }
-              unicode = 0x10000u + ((highSurrogate - 0xD800u) << 10u) + (unicode - 0xDC00u);
-              highSurrogate = 0u;
-            } else if (unicode >= 0xD800u and unicode <= 0xDBFFu) highSurrogate = unicode;
-            else if (unicode >= 0xDC00u and unicode <= 0xDFFFu) { result = state::MALFORMED; break; }
-          }
-          if (0u == highSurrogate) break;
-          width = 1u;
-          unicode = 0u;
-          producesCharacter = true;
-        } while (true);
-        if (result >= state::UNSUPPORTED) break;
-        width = consumed;
-      }
-      else {
-        unsigned char const lead = text[0];
-        bool const shifted = 0u != (nextStatus & state::ISO_2022_SHIFTED);
-        unsigned char designation = 0u;
-        bool pair = false;
-
-        if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-            STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-            STRATEGY_FORMAT_ISO_2022_KR == strategy) designation = codec.iso2022.designations[0];
-
-        if (STRATEGY_FORMAT_HZ_GB_2312 == strategy) {
-          if ('~' == lead) {
-            if (length < 2u) { result = state::MALFORMED; break; }
-            width = 2u;
-            if ('{' == text[1]) { nextStatus |= state::ISO_2022_SHIFTED; producesCharacter = false; }
-            else if ('}' == text[1]) { nextStatus &= static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED); producesCharacter = false; }
-            else if ('~' == text[1]) unicode = '~';
-            else if ('\n' == text[1]) producesCharacter = false;
-            else if ('\r' == text[1] and length >= 3u and '\n' == text[2]) { width = 3u; producesCharacter = false; }
-            else { result = state::MALFORMED; break; }
-          } else if (shifted) { pair = true; entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
-          else if (lead < 0x80u) unicode = lead;
-          else { result = state::MALFORMED; break; }
-        }
-        else if (STRATEGY_FORMAT_KOI7_SWITCHED == strategy) {
-          if (0x0Eu == lead or 0x0Fu == lead) {
-            nextStatus = 0x0Eu == lead ? nextStatus | state::ISO_2022_SHIFTED : nextStatus & static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED);
-            producesCharacter = false;
-          } else if (lead >= 0x80u) { result = state::MALFORMED; break; }
-          else if (shifted and lead >= 0x20u) {
-            ::uint_least16_t const candidate = unicode::byte::KOI8_R[lead].scalar;
-            if (candidate == 0xFFFFu) { result = state::MALFORMED; break; }
-            unicode = candidate;
-          } else unicode = lead;
-        }
-        // UPDATE (Lapys) -> Vendor-specific CP50220/JIS_ENCODING designations and future CN-EXT GB sets need independently specified profiles. CN-EXT uses the embedded CNS mapping; the GNU_ICONV build option enables the RFC 1922 G3 repertoire.
-        else if (0x1Bu == lead) {
-          if (length < 3u) { result = state::MALFORMED; break; }
-          producesCharacter = false;
-          width = 3u;
-          if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-            if ('(' == text[1]) {
-              if ('B' == text[2]) designation = 0u;
-              else if ('J' == text[2]) designation = 6u;
-              else if ('I' == text[2] and format::CP50220 == encoding) designation = 5u;
-              else { result = state::MALFORMED; break; }
-              codec.iso2022.designations[0] = designation;
-            } else if ('$' == text[1]) {
-              if ('@' == text[2]) designation = 7u; // ->> JIS C 6226:1978
-              else if ('B' == text[2]) designation = 1u; // ->> JIS X 0208:1983
-              else if ('A' == text[2] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) designation = 3u;
-              else if ('(' == text[2] and length >= 4u and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-                width = 4u;
-                if ('D' == text[3]) designation = 2u;
-                else if ('C' == text[3]) designation = 4u;
-                else { result = state::MALFORMED; break; }
-              } else { result = state::MALFORMED; break; }
-              codec.iso2022.designations[0] = designation;
-            } else if ('.' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-              if ('A' != text[2] and 'F' != text[2]) { result = state::MALFORMED; break; }
-              codec.iso2022.designations[2] = text[2];
-            } else if ('N' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy and 0u != codec.iso2022.designations[2]) {
-              if (text[2] < 0x20u or text[2] > 0x7Fu) { result = state::MALFORMED; break; }
-              producesCharacter = true;
-              if ('A' == codec.iso2022.designations[2]) unicode = 0x80u + text[2];
-              else unicode = unicode::byte::ISO_8859_7_1987[text[2]].scalar;
-              if (0xFFFFu == unicode) { result = state::MALFORMED; break; }
-            } else { result = state::MALFORMED; break; }
-          } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) {
-            if (length < 4u or '$' != text[1] or ')' != text[2] or 'C' != text[3]) { result = state::MALFORMED; break; }
-            codec.iso2022.designations[1] = 'C'; width = 4u;
-          } else {
-            #if !defined GNU_ICONV
-              if ('O' == text[1] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy) { result = state::UNSUPPORTED; break; }
-            #endif
-            if ('N' == text[1]
-              #if defined GNU_ICONV
-                or ('O' == text[1] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy)
-              #endif
-            ) {
-              if (length < 4u) { result = state::MALFORMED; break; }
-              designation = 'N' == text[1] ? codec.iso2022.designations[2] : codec.iso2022.designations[3];
-              if (0u == designation) { result = state::MALFORMED; break; }
-              if (text[2] < 0x21u or text[2] > 0x7Eu or text[3] < 0x21u or text[3] > 0x7Eu) { result = state::MALFORMED; break; }
-              pair = true; width = 4u; producesCharacter = true;
-            } else {
-              if (length < 4u or '$' != text[1]) { result = state::MALFORMED; break; }
-              width = 4u;
-              if (')' == text[2] and ('A' == text[3] or 'G' == text[3] or (STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and 'E' == text[3]))) codec.iso2022.designations[1] = text[3];
-              else if ('*' == text[2] and 'H' == text[3]) codec.iso2022.designations[2] = text[3];
-              #if defined GNU_ICONV // -@> RFC 1922 §1.2: https://www.rfc-editor.org/rfc/rfc1922.html (CNS planes 3–7; opt in for GNU iconv interoperability)
-                else if ('+' == text[2] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and text[3] >= 'I' and text[3] <= 'M') codec.iso2022.designations[3] = text[3];
-              #else
-                else if ('+' == text[2] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and text[3] >= 'I' and text[3] <= 'M') { result = state::UNSUPPORTED; break; }
-              #endif
-              else { result = state::MALFORMED; break; }
-            }
-          }
-        } else if (0x0Eu == lead or 0x0Fu == lead) {
-          if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) { result = state::MALFORMED; break; }
-          if (0x0Eu == lead and 0u == codec.iso2022.designations[1]) { result = state::MALFORMED; break; }
-          nextStatus = 0x0Eu == lead ? nextStatus | state::ISO_2022_SHIFTED : nextStatus & static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED);
-          producesCharacter = false;
-        } else if (lead >= 0x80u) { result = state::MALFORMED; break; }
-        else if (lead < 0x20u or 0x7Fu == lead) unicode = lead;
-        else if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-          if (0u == designation) unicode = lead;
-          else if (6u == designation) unicode = '\\' == lead ? 0x00A5u : '~' == lead ? 0x203Eu : lead;
-          else if (5u == designation) {
-            if (lead < 0x21u or lead > 0x5Fu) { result = state::MALFORMED; break; }
-            unicode = 0xFF61u + lead - 0x21u;
-          } else pair = true;
-        } else if (shifted) {
-          if (0u == codec.iso2022.designations[1]) { result = state::MALFORMED; break; }
-          designation = codec.iso2022.designations[1]; pair = true;
-        } else unicode = lead;
-
-        if (pair) {
-          ::std::size_t beginIndex = 0u, endIndex;
-          unsigned char const first = width == 4u ? text[2] : text[0];
-          unsigned char const second = width == 4u ? text[3] : (length >= 2u ? text[1] : 0u);
-
-          if (width != 4u) width = 2u;
-          if (length < width or first < 0x21u or first > 0x7Eu or second < 0x21u or second > 0x7Eu) { result = state::MALFORMED; break; }
-          key = (static_cast< ::uint_least32_t>(first + 0x80u) << 8u) | (second + 0x80u);
-          if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-            if (1u == designation or 2u == designation or 7u == designation) {
-              entries = 7u == designation ? unicode::multibyte::JIS_C6226_1978 : unicode::multibyte::EUC_JP;
-              entryCount = 7u == designation ? sizeof unicode::multibyte::JIS_C6226_1978 / sizeof(struct unicode::multibyte) : sizeof unicode::multibyte::EUC_JP / sizeof(struct unicode::multibyte);
-              if (2u == designation) key |= 0x8F0000u;
-            } else if (3u == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
-            else if (4u == designation) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
-            else { result = state::MALFORMED; break; }
-          } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
-          else if (STRATEGY_FORMAT_HZ_GB_2312 == strategy or 'A' == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
-          else if ('E' == designation) { entries = unicode::multibyte::ISO_2022_CN_EXT; entryCount = sizeof unicode::multibyte::ISO_2022_CN_EXT / sizeof(struct unicode::multibyte); }
-          else {
-            unsigned plane = 0u;
-            entries = unicode::multibyte::EUC_TW; entryCount = sizeof unicode::multibyte::EUC_TW / sizeof(struct unicode::multibyte);
-            if ('G' == designation) plane = 1u;
-            else if ('H' == designation) plane = 2u;
-            else if (designation >= 'I' and designation <= 'M') plane = 3u + designation - 'I';
-            else { result = state::MALFORMED; break; }
-            if (plane >= 2u) key |= 0x8E000000u | ((0xA0u + plane) << 16u);
-          }
-          endIndex = entryCount;
-          while (beginIndex < endIndex) {
-            ::std::size_t const midpoint = beginIndex + (endIndex - beginIndex) / 2u;
-            if (entries[midpoint].sequence < key) beginIndex = midpoint + 1u;
-            else endIndex = midpoint;
-          }
-          if (beginIndex == entryCount or entries[beginIndex].sequence != key) { result = state::UNSUPPORTED; break; }
-          unicode = entries[beginIndex].scalar;
-        }
-      }
-
-      if (STRATEGY_FORMAT_BOCU_1 == strategy) state.decoder.bocu1 = codec.bocu1;
-      else if (STRATEGY_FORMAT_SCSU == strategy) state.decoder.scsu = codec.scsu;
-      else if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-               STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or
-               STRATEGY_FORMAT_ISO_2022_KR == strategy) state.decoder.iso2022 = codec.iso2022;
-      if (STRATEGY_FORMAT_ISO_2022_CN == strategy or STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy or
-          STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy or STRATEGY_FORMAT_ISO_2022_KR == strategy) {
-        nextStatus &= static_cast<unsigned char>(STATUS ^ (state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED));
-        if (0u != codec.iso2022.designations[1]) nextStatus |= state::ISO_2022_G1_DESIGNATED;
-        if (0u != codec.iso2022.designations[2]) nextStatus |= state::ISO_2022_G2_DESIGNATED;
-        if (0u != codec.iso2022.designations[3]) nextStatus |= state::ISO_2022_G3_DESIGNATED;
-        if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
-          if (0u == codec.iso2022.designations[0]) nextStatus &= static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED);
-          else nextStatus |= state::ISO_2022_SHIFTED;
-        }
-      }
-      state.status = static_cast<unsigned char>(nextStatus & STATUS);
-      state.decoder.unicode = unicode;
-      state.decoder.characterCount = producesCharacter ? 1u : 0u;
-      state.decoder.invalidCount = 0u;
-      state.decoder.offset += width;
-      result = width;
-    } while (false);
-
-    if (result >= state::UNSUPPORTED) {
-      state.decoder.characterCount = 0u;
-      state.decoder.invalidCount = state::UNSUPPORTED == result ? width : 1u; // ->> Skip an unmapped graphic, or resynchronise after malformed syntax.
-    }
-    return result;
-  }
-
-  if (0u == length)
-  return state::MALFORMED;
-
+  /* CONTINUE */
   // ...
-  while (width != length and width != 6u) // --> format::maximum<encoding>::value
-  if (text[width++] > 0xFFu) {
-    invalid = state::MALFORMED;
-    goto done;
-  }
+  #if CHAR_BIT > 8
+    while (width != length and width != 6u) // --> format::maximum<encoding>::value
+    if (text[width++] > 0xFFu) {
+      invalid = state::MALFORMED;
+      goto done;
+    }
+  #endif
 
   // ... ->> Byte Order Mark (optional)
   if ((STRATEGY_FORMAT_UTF_7 == strategy or STRATEGY_FORMAT_UTF_8 == strategy or STRATEGY_FORMAT_UTF_16 == strategy or STRATEGY_FORMAT_UTF_32 == strategy) and 0u == state.decoder.offset) {
@@ -1106,35 +725,32 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
 
       for (::std::size_t index = 0u; index != sequences.count; ++index)
       if (0 == ::std::memcmp(sequences.all[index], text, sequences.width)) {
-        state.decoder.characterCount = 0u;
-        state.endianness     = NULL != sequences.endian.mixed ? state.endianness : sequences.all[index] == sequences.endian.big ? ENDIAN_BIG : ENDIAN_LITTLE;
-        state.decoder.invalidCount   = 0u;
-        state.decoder.offset        += sequences.width;
-
-        return sequences.width;
+        characterCount = 0u;
+        endianness     = NULL != sequences.endian.mixed ? state.endianness : sequences.all[index] == sequences.endian.big ? ENDIAN_BIG : ENDIAN_LITTLE;
+        width          = sequences.width;
+        goto done;
       }
     }
   }
 
   // ...
-  state.decoder.characterCount = 1u;
-  width                        = 1u;
+  width = 1u;
 
   switch (strategy) {
     /* ->> Stateless strategies */
-    case STRATEGY_BYTE:                               /* Do nothing… */                                    goto done;
-    case STRATEGY_BYTE_SEPTET: if (text[0] < 0x80u) { /* Do nothing… */ } else invalid = state::MALFORMED; goto done;
+    case STRATEGY_BYTE:                               /* Do nothing… */                                    break;
+    case STRATEGY_BYTE_SEPTET: if (text[0] < 0x80u) { /* Do nothing… */ } else invalid = state::MALFORMED; break;
 
     case STRATEGY_DOUBLE_94: /* ->> ISO 2022 94-character graphic sets use byte positions 0x21–0x7E, so only validate lookahead bytes after determining they belong to this character */ {
       if (length < 2u or (text[0] < 0x21u or text[0] > 0x7Eu) or (text[1] < 0x21u or text[1] > 0x7Eu)) invalid = state::MALFORMED;
       else                                                                                             width   = 2u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_BIG5: {
       if      (text[0] < 0x80u)                                                                                                                         { /* Do nothing… */ }
       else if (length  < 2u or (text[0] < 0x81u or text[0] > 0xFEu) or ((text[1] < 0x40u or text[1] > 0x7Eu) and (text[1] < 0xA1u or text[1] > 0xFEu))) invalid = state::MALFORMED;
       else                                                                                                                                              width   = 2u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_CESU_8: case STRATEGY_FORMAT_UTF_8: {
       if      (text[0] < 0x80u)                    { /* Do nothing… */ }
@@ -1143,7 +759,7 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
         if      (text[0] <= 0xDFu)                  width = 2u;
         else if (text[0] <= 0xEFu)                  width = 3u;
         else if (STRATEGY_FORMAT_UTF_8 == strategy) width = 4u;
-        else                                      { invalid = state::MALFORMED; goto done; }
+        else                                      { invalid = state::MALFORMED; break; }
 
         if      ((width >  length))                                                                                                                                     { invalid = state::MALFORMED;   width = length; }
         else if ((width >= 2u and (text[1] > 0xFFu))          or (width >= 3u and (text[2] > 0xFFu))          or (width == 4u and (text[3] > 0xFFu)))                   { invalid = state::MALFORMED;   width = width; }
@@ -1156,7 +772,7 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
         else if ((text[0] == 0xEDu and text[1] >= 0xA0u) and (text[3] != 0xEDu or text[4] < 0xB0u or text[4] > 0xBFu or text[5] > 0xFFu or (text[5] & 0xC0u) != 0x80u)) { invalid = state::MALFORMED;   width = width; }
         else if ((text[0] == 0xEDu and text[1] >= 0xA0u))                                                                                                               { invalid = invalid;            width = 6u; }
       }
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_GB18030_2005: case STRATEGY_FORMAT_GB18030_2022: case STRATEGY_FORMAT_GBK: {
       if      (text[0] <= 0x80u)                                                                                                                                                                             { /* ->> ASCII or single-byte Euro */ }
@@ -1165,7 +781,7 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
       else if (length  <  4u    and (text[1] >= 0x30u and text[1] <= 0x39u)                                                                                         and (STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy)) { invalid = state::MALFORMED; width = length; }
       else if (length  >= 4u    and (text[1] >= 0x30u and text[1] <= 0x39u) and (text[2] >= 0x81u and text[2] <= 0xFEu) and (text[3] >= 0x30u and text[3] <= 0x39u) and (STRATEGY_FORMAT_GB18030_2005 == strategy or STRATEGY_FORMAT_GB18030_2022 == strategy)) { invalid = invalid;          width = 4u; }
       else                                                                                                                                                                                                   { invalid = state::MALFORMED; width = width; }
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_JOHAB: /* ->> ASCII, Hangul 0x84–0xD3 with 0x41–7E or 0x81–0xFE trails, or Hanja (and symbols) 0xD9–0xDE or 0xE0–0xF9 with 0x31–0x7E or 0x91–0xFE trails */ {
       if      ((text[0] <  0x80u))                                                                 { /* Do nothing… */ }
@@ -1173,7 +789,7 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
       else if ((text[0] >= 0x84u and text[0] <= 0xD3u))                                            { invalid = (text[1] >= 0x41u and text[1] <= 0x7Eu) or (text[1] >= 0x81u and text[1] <= 0xFEu) ? invalid : state::MALFORMED; width = 2u; }
       else if ((text[0] >= 0xD9u and text[0] <= 0xDEu) or (text[0] >= 0xE0u and text[0] <= 0xF9u)) { invalid = (text[1] >= 0x31u and text[1] <= 0x7Eu) or (text[1] >= 0x91u and text[1] <= 0xFEu) ? invalid : state::MALFORMED; width = 2u; }
       else                                                                                         { invalid = state::MALFORMED;                                                                                                width = 2u; }
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_EUC_JP: {
       if      (text[0] <  0x80u)                                                                                                   { /* Do nothing… */ }
@@ -1183,25 +799,25 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
       else if (text[0] == 0x8Fu)                                                                                                   { invalid = invalid;          width = 3u; }
       else if (length < 2u or (text[0] < 0xA1u or text[0] > 0xFEu) or (text[1] < 0xA1u or text[1] > 0xFEu))                        { invalid = state::MALFORMED; width = width; }
       else                                                                                                                         { invalid = invalid;          width = 2u; }
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_EUC_KR: case STRATEGY_FORMAT_GB2312: /* ->> EUC 94-character columns/ rows use 0xA1–0xFE */ {
       if      (text[0] < 0x80u)                                                                              { /* Do nothing… */ }
       else if (length  < 2u or (text[0] < 0xA1u or text[0] > 0xFEu) or (text[1] < 0xA1u or text[1] > 0xFEu)) invalid = state::MALFORMED;
       else                                                                                                   width   = 2u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_EUC_TW: /* ->> ASCII is one byte, CNS plane 1 is two bytes, and SS2 8E with 0xA1–0xB0 (and a CNS pair) are four bytes which covers CNS planes 1–16 */ {
       if      (text[0] <  0x80u) { /* Do nothing… */ }
       else if (text[0] == 0x8Eu) { invalid = length >= 4u and (text[1] >= 0xA1u and text[1] <= 0xB0u) and (text[2] >= 0xA1u and text[2] <= 0xFEu) and (text[3] >= 0xA1u and text[3] <= 0xFEu) ? invalid : state::MALFORMED; width = length < 4u ? length : 4u; }
       else                       { invalid = length >= 2u and (text[0] >= 0xA1u and text[0] <= 0xFEu) and (text[1] >= 0xA1u and text[1] <= 0xFEu)                                             ? invalid : state::MALFORMED; width = length < 2u ? length : 2u; }
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_SJIS: {
       if      (text[0] <= 0x80u or ((text[0] >= 0xA1u and text[0] <= 0xDFu)))                                                                                                                             { /* Do nothing… */ }
       else if (length  <  2u    or ((text[0] <  0x81u or  text[0] >  0x9Fu) and (text[0] < 0xE0u or text[0] > 0xFCu)) or ((text[1] < 0x40u or text[1] > 0x7Eu) and (text[1] < 0x80u or text[1] > 0xFCu))) invalid = state::MALFORMED;
       else                                                                                                                                                                                                width   = 2u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_UCS_2: case STRATEGY_FORMAT_UTF_16: case STRATEGY_FORMAT_UTF_16BE: case STRATEGY_FORMAT_UTF_16LE: /* ->> A valid BMP code unit always consumes two octets */ {
       if      (length < 2u or text[1] > 0xFFu) { invalid = state::MALFORMED; width = length < 2u ? length : 2u; }
@@ -1221,7 +837,7 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
           else                                                  { invalid = invalid;          width = 4u; }
         } else width = 2u;
       }   else width = 2u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_UCS_4: case STRATEGY_FORMAT_UTF_32: case STRATEGY_FORMAT_UTF_32BE: case STRATEGY_FORMAT_UTF_32LE: /* ->> A valid scalar always consumes four octets */ {
       if      (length < 4u or text[1] > 0xFFu or text[2] > 0xFFu or text[3] > 0xFFu) { invalid = state::MALFORMED; width = length < 4u ? length : 4u; }
@@ -1231,33 +847,382 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
         : (static_cast< ::uint_least32_t>(text[0]) << (8u * 3u)) | (static_cast< ::uint_least32_t>(text[1]) << (8u * 2u)) | (static_cast< ::uint_least32_t>(text[2]) << (8u * 1u)) | (static_cast< ::uint_least32_t>(text[3]) << (8u * 0u))
       ) { if (value > 0x10FFFFu or (value >= 0xD800u and value <= 0xDFFFu)) { invalid = state::MALFORMED; width = length < 4u ? length : 4u; } else width = 4u; }
       else                                                                                                                                          width = 4u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_WINDOWS_949: /* ->> Unified Hangul Code extends EUC-KR: Lead 0x81–0xFE; ASCII-letter and high-byte trails (0x41–0x5A, 0x61–0x7A, and 0x81–0xFE) allow additional Hangul */ {
       if (text[0] < 0x80u) { /* Do nothing… */ }
       else                 { invalid = length >= 2u and (text[0] >= 0x81u and text[0] <= 0xFEu) and ((text[1] >= 0x41u and text[1] <= 0x5Au) or (text[1] >= 0x61u and text[1] <= 0x7Au) or (text[1] >= 0x81u and text[1] <= 0xFEu)) ? invalid : state::MALFORMED; width = length < 2u ? length : 2u; }
-    } goto done;
+    } break;
 
     /* ->> Stateful strategies */
+    case STRATEGY_FORMAT_BOCU_1:      case STRATEGY_FORMAT_HZ_GB_2312:
+    case STRATEGY_FORMAT_ISO_2022_CN: case STRATEGY_FORMAT_ISO_2022_CN_EXT:
+    case STRATEGY_FORMAT_ISO_2022_JP: case STRATEGY_FORMAT_ISO_2022_JP_2:
+    case STRATEGY_FORMAT_ISO_2022_KR: case STRATEGY_FORMAT_KOI7_SWITCHED:
+    case STRATEGY_FORMAT_SCSU: {
+      #if CHAR_BIT != 8
+        return state::UNSUPPORTED; // ->> Native code units carry one wire octet each
+      #endif
+
+      struct state::codec_state codec;
+      bool                      producesCharacter = true;
+      ::uint_least32_t          unicode           = 0u;
+
+      if (NULL == nextState or false == state.decoder.stateful) {
+        state.reset(&state::decoder, encoding);
+        status = state.status;
+      }
+
+      // ->> Decode against a copy of the active codec state; commit only on success.
+      codec      = state.decoder;
+      endianness = state.endianness; // ->> These strategies do not select a byte order
+
+      switch (strategy) {
+        case STRATEGY_FORMAT_BOCU_1: {
+          // --- CITE (Lapys) -> Unicode Technical Note #6, BOCU-1: https://unicode.org/notes/tn6/
+          enum { TRAILS = 243, POSITIVE_2 = 63 + 43 * TRAILS, NEGATIVE_2 = -64 - 43 * TRAILS,
+                 POSITIVE_3 = POSITIVE_2 + 3 * TRAILS * TRAILS, NEGATIVE_3 = NEGATIVE_2 - 3 * TRAILS * TRAILS };
+          // --- CITE (Lapys) -> BOCU-1 trail-byte assignments: https://unicode.org/notes/tn6/
+          static unsigned char const special[] = {0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u, 0x18u, 0x19u, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu};
+          ::int_least32_t difference = 0;
+          unsigned char const lead = text[0];
+          unsigned trails = 0u;
+
+          if (lead <= 0x20u) {
+            unicode = lead;
+            if (0x20u != lead) codec.bocu1.previous = 0x40u;
+          }
+
+          else if (0xFFu == lead) {
+            codec.bocu1.previous = 0x40u;
+            producesCharacter = false;
+          }
+
+          else {
+            ::int_least32_t candidate;
+
+            if (lead >= 0x50u and lead <= 0xCFu) difference = static_cast< ::int_least32_t>(lead) - 0x90;
+            else if (lead >= 0xD0u and lead <= 0xFAu) { trails = 1u; difference = (lead - 0xD0) * TRAILS + 64; }
+            else if (lead >= 0xFBu and lead <= 0xFDu) { trails = 2u; difference = (lead - 0xFB) * TRAILS * TRAILS + POSITIVE_2 + 1; }
+            else if (0xFEu == lead) { trails = 3u; difference = POSITIVE_3 + 1; }
+            else if (lead >= 0x25u and lead <= 0x4Fu) { trails = 1u; difference = (lead - 0x50) * TRAILS - 64; }
+            else if (lead >= 0x22u and lead <= 0x24u) { trails = 2u; difference = (lead - 0x25) * TRAILS * TRAILS + NEGATIVE_2; }
+            else if (0x21u == lead) { trails = 3u; difference = NEGATIVE_3 - TRAILS * TRAILS * TRAILS; }
+            else { invalid = state::MALFORMED; break; }
+
+            if (length < 1u + trails) { invalid = state::MALFORMED; break; }
+            for (unsigned index = 0u; index != trails; ++index) {
+              ::int_least32_t trail = -1;
+              unsigned char const byte = text[index + 1u];
+
+              if (byte >= 0x21u) trail = byte - 0x0Du;
+              else for (unsigned position = 0u; position != sizeof special; ++position) { if (special[position] == byte) { trail = static_cast< ::int_least32_t>(position); break; } }
+
+              if (trail < 0 or trail >= TRAILS) { invalid = state::MALFORMED; break; }
+              difference += trail * (index + 1u == trails ? 1 : index + 2u == trails ? TRAILS : TRAILS * TRAILS);
+            }
+            if (invalid >= state::UNSUPPORTED) break;
+            width += trails;
+            candidate = static_cast< ::int_least32_t>(codec.bocu1.previous) + difference;
+            if (candidate < 0 or candidate > 0x10FFFF or (candidate >= 0xD800 and candidate <= 0xDFFF)) { invalid = state::MALFORMED; break; }
+            unicode = static_cast< ::uint_least32_t>(candidate);
+            if (unicode >= 0x3040u and unicode <= 0x309Fu) codec.bocu1.previous = 0x3070u;
+            else if (unicode >= 0x4E00u and unicode <= 0x9FA5u) codec.bocu1.previous = 0x4E00u + static_cast< ::uint_least32_t>(-NEGATIVE_2);
+            else if (unicode >= 0xAC00u and unicode <= 0xD7A3u) codec.bocu1.previous = (0xAC00u + 0xD7A3u) / 2u;
+            else codec.bocu1.previous = (unicode & ~static_cast< ::uint_least32_t>(0x7Fu)) + 0x40u;
+          }
+        } break;
+
+        case STRATEGY_FORMAT_SCSU: {
+          ::std::size_t consumed = 0u;
+          ::uint_least32_t highSurrogate = 0u;
+
+          do {
+            unsigned char const *source = text + consumed;
+            ::std::size_t const remaining = length - consumed;
+            if (0u == remaining) { invalid = state::MALFORMED; break; }
+            {
+              // --- CITE (Lapys) -> UTS #6, static windows: https://unicode.org/reports/tr6/
+              static ::uint_least32_t const staticWindowBases[] = {0x0000u, 0x0080u, 0x0100u, 0x0300u, 0x2000u, 0x2080u, 0x2100u, 0x3000u};
+              unsigned char const command = source[0];
+              bool const unicodeMode = 0u != (status & state::SCSU_UNICODE);
+              bool defineWindow = false;
+              bool extended = false;
+              unsigned window = 0u;
+
+              if (unicodeMode) {
+                if (command >= 0xE0u and command <= 0xE7u) {
+                  window = command - 0xE0u;
+                  codec.scsu.index = static_cast<unsigned char>(window);
+                  status &= static_cast<unsigned char>(STATUS ^ state::SCSU_UNICODE);
+                  producesCharacter = false;
+                } else if (command >= 0xE8u and command <= 0xEFu) {
+                  window = command - 0xE8u; width = 2u; defineWindow = true;
+                } else if (0xF1u == command) { width = 3u; extended = true; }
+                else if (0xF0u == command) { width = 3u; if (remaining >= width) unicode = (static_cast< ::uint_least32_t>(source[1]) << 8u) | source[2]; }
+                else if (0xF2u == command) { invalid = state::MALFORMED; break; }
+                else {
+                  width = 2u;
+                  if (remaining >= width) unicode = (static_cast< ::uint_least32_t>(command) << 8u) | source[1];
+                }
+              } else {
+                if (command == 0u or command == 0x09u or command == 0x0Au or command == 0x0Du or (command >= 0x20u and command <= 0x7Fu)) unicode = command;
+                else if (command >= 0x80u) unicode = codec.scsu.windows[codec.scsu.index] + command - 0x80u;
+                else if (command >= 0x01u and command <= 0x08u) {
+                  width = 2u;
+                  if (remaining >= width) unicode = source[1] >= 0x80u ? codec.scsu.windows[command - 1u] + source[1] - 0x80u : staticWindowBases[command - 1u] + source[1];
+                } else if (command == 0x0Bu) { width = 3u; extended = true; }
+                else if (command == 0x0Eu) { width = 3u; if (remaining >= width) unicode = (static_cast< ::uint_least32_t>(source[1]) << 8u) | source[2]; }
+                else if (command == 0x0Fu) { producesCharacter = false; status |= state::SCSU_UNICODE; }
+                else if (command >= 0x10u and command <= 0x17u) {
+                  producesCharacter = false; codec.scsu.index = static_cast<unsigned char>(command - 0x10u);
+                } else if (command >= 0x18u and command <= 0x1Fu) {
+                  width = 2u; defineWindow = true; window = command - 0x18u;
+                } else { invalid = state::MALFORMED; break; }
+              }
+
+              if (remaining < width) { invalid = state::MALFORMED; break; }
+              if (defineWindow) {
+                unsigned char const index = source[1];
+                ::uint_least32_t offset = 0u;
+                if (index >= 0x01u and index <= 0x67u) offset = static_cast< ::uint_least32_t>(index) * 0x80u;
+                else if (index >= 0x68u and index <= 0xA7u) offset = static_cast< ::uint_least32_t>(index) * 0x80u + 0xAC00u;
+                else if (index >= 0xF9u) {
+                  // --- CITE (Lapys) -> UTS #6, special window offsets: https://unicode.org/reports/tr6/
+                  static ::uint_least32_t const special[] = {0x00C0u, 0x0250u, 0x0370u, 0x0530u, 0x3040u, 0x30A0u, 0xFF60u};
+                  offset = special[index - 0xF9u];
+                } else { invalid = state::MALFORMED; break; }
+                codec.scsu.windows[window] = offset;
+                codec.scsu.index = static_cast<unsigned char>(window);
+                status &= static_cast<unsigned char>(STATUS ^ state::SCSU_UNICODE);
+                producesCharacter = false;
+              }
+              if (extended) {
+                unsigned const header = source[1];
+                window = header >> 5u;
+                codec.scsu.windows[window] = 0x10000u + (((header & 0x1Fu) << 8u) | source[2]) * 0x80u;
+                codec.scsu.index = static_cast<unsigned char>(window);
+                status &= static_cast<unsigned char>(STATUS ^ state::SCSU_UNICODE);
+                producesCharacter = false;
+              }
+            }
+            consumed += width;
+            if (producesCharacter) {
+              if (0u != highSurrogate) {
+                if (unicode < 0xDC00u or unicode > 0xDFFFu) { invalid = state::MALFORMED; break; }
+                unicode = 0x10000u + ((highSurrogate - 0xD800u) << 10u) + (unicode - 0xDC00u);
+                highSurrogate = 0u;
+              } else if (unicode >= 0xD800u and unicode <= 0xDBFFu) highSurrogate = unicode;
+              else if (unicode >= 0xDC00u and unicode <= 0xDFFFu) { invalid = state::MALFORMED; break; }
+            }
+            if (0u == highSurrogate) break;
+            width = 1u;
+            unicode = 0u;
+            producesCharacter = true;
+          } while (true);
+          if (invalid >= state::UNSUPPORTED) break;
+          width = consumed;
+        } break;
+
+        default: /* ->> HZ, ISO-2022, and KOI7 */ {
+          struct unicode::multibyte const *entries    = NULL;
+          ::std::size_t                    entryCount = 0u;
+          ::uint_least32_t                 key        = 0u;
+          unsigned char const lead = text[0];
+          bool const shifted = 0u != (status & state::ISO_2022_SHIFTED);
+          unsigned char designation = 0u;
+          bool pair = false;
+
+          if (STRATEGY_FORMAT_HZ_GB_2312 != strategy and STRATEGY_FORMAT_KOI7_SWITCHED != strategy) designation = codec.iso2022.designations[0];
+
+          if (STRATEGY_FORMAT_HZ_GB_2312 == strategy) {
+            if ('~' == lead) {
+              if (length < 2u) { invalid = state::MALFORMED; break; }
+              width = 2u;
+              if ('{' == text[1]) { status |= state::ISO_2022_SHIFTED; producesCharacter = false; }
+              else if ('}' == text[1]) { status &= static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED); producesCharacter = false; }
+              else if ('~' == text[1]) unicode = '~';
+              else if ('\n' == text[1]) producesCharacter = false;
+              else if ('\r' == text[1] and length >= 3u and '\n' == text[2]) { width = 3u; producesCharacter = false; }
+              else { invalid = state::MALFORMED; break; }
+            } else if (shifted) { pair = true; entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
+            else if (lead < 0x80u) unicode = lead;
+            else { invalid = state::MALFORMED; break; }
+          }
+          else if (STRATEGY_FORMAT_KOI7_SWITCHED == strategy) {
+            if (0x0Eu == lead or 0x0Fu == lead) {
+              status = 0x0Eu == lead ? status | state::ISO_2022_SHIFTED : status & static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED);
+              producesCharacter = false;
+            } else if (lead >= 0x80u) { invalid = state::MALFORMED; break; }
+            else if (shifted and lead >= 0x20u) {
+              ::uint_least16_t const candidate = unicode::byte::KOI8_R[lead].scalar;
+              if (candidate == 0xFFFFu) { invalid = state::MALFORMED; break; }
+              unicode = candidate;
+            } else unicode = lead;
+          }
+          // UPDATE (Lapys) -> Vendor-specific CP50220/JIS_ENCODING designations and future CN-EXT GB sets need independently specified profiles. CN-EXT uses the embedded CNS mapping; the GNU_ICONV build option enables the RFC 1922 G3 repertoire.
+          else if (0x1Bu == lead) {
+            if (length < 3u) { invalid = state::MALFORMED; break; }
+            producesCharacter = false;
+            width = 3u;
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+              if ('(' == text[1]) {
+                if ('B' == text[2]) designation = 0u;
+                else if ('J' == text[2]) designation = 6u;
+                else if ('I' == text[2] and format::CP50220 == encoding) designation = 5u;
+                else { invalid = state::MALFORMED; break; }
+                codec.iso2022.designations[0] = designation;
+              } else if ('$' == text[1]) {
+                if ('@' == text[2]) designation = 7u; // ->> JIS C 6226:1978
+                else if ('B' == text[2]) designation = 1u; // ->> JIS X 0208:1983
+                else if ('A' == text[2] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) designation = 3u;
+                else if ('(' == text[2] and length >= 4u and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+                  width = 4u;
+                  if ('D' == text[3]) designation = 2u;
+                  else if ('C' == text[3]) designation = 4u;
+                  else { invalid = state::MALFORMED; break; }
+                } else { invalid = state::MALFORMED; break; }
+                codec.iso2022.designations[0] = designation;
+              } else if ('.' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+                if ('A' != text[2] and 'F' != text[2]) { invalid = state::MALFORMED; break; }
+                codec.iso2022.designations[2] = text[2];
+              } else if ('N' == text[1] and STRATEGY_FORMAT_ISO_2022_JP_2 == strategy and 0u != codec.iso2022.designations[2]) {
+                if (text[2] < 0x20u or text[2] > 0x7Fu) { invalid = state::MALFORMED; break; }
+                producesCharacter = true;
+                if ('A' == codec.iso2022.designations[2]) unicode = 0x80u + text[2];
+                else unicode = unicode::byte::ISO_8859_7_1987[text[2]].scalar;
+                if (0xFFFFu == unicode) { invalid = state::MALFORMED; break; }
+              } else { invalid = state::MALFORMED; break; }
+            } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) {
+              if (length < 4u or '$' != text[1] or ')' != text[2] or 'C' != text[3]) { invalid = state::MALFORMED; break; }
+              codec.iso2022.designations[1] = 'C'; width = 4u;
+            } else {
+              #if !defined GNU_ICONV
+                if ('O' == text[1] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy) { invalid = state::UNSUPPORTED; break; }
+              #endif
+              if ('N' == text[1]
+                #if defined GNU_ICONV
+                  or ('O' == text[1] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy)
+                #endif
+              ) {
+                if (length < 4u) { invalid = state::MALFORMED; break; }
+                designation = 'N' == text[1] ? codec.iso2022.designations[2] : codec.iso2022.designations[3];
+                if (0u == designation) { invalid = state::MALFORMED; break; }
+                if (text[2] < 0x21u or text[2] > 0x7Eu or text[3] < 0x21u or text[3] > 0x7Eu) { invalid = state::MALFORMED; break; }
+                pair = true; width = 4u; producesCharacter = true;
+              } else {
+                if (length < 4u or '$' != text[1]) { invalid = state::MALFORMED; break; }
+                width = 4u;
+                if (')' == text[2] and ('A' == text[3] or 'G' == text[3] or (STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and 'E' == text[3]))) codec.iso2022.designations[1] = text[3];
+                else if ('*' == text[2] and 'H' == text[3]) codec.iso2022.designations[2] = text[3];
+                #if defined GNU_ICONV // -@> RFC 1922 §1.2: https://rfc-editor.org/rfc/rfc1922.html (CNS planes 3–7; opt in for GNU iconv interoperability)
+                  else if ('+' == text[2] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and text[3] >= 'I' and text[3] <= 'M') codec.iso2022.designations[3] = text[3];
+                #else
+                  else if ('+' == text[2] and STRATEGY_FORMAT_ISO_2022_CN_EXT == strategy and text[3] >= 'I' and text[3] <= 'M') { invalid = state::UNSUPPORTED; break; }
+                #endif
+                else { invalid = state::MALFORMED; break; }
+              }
+            }
+          } else if (0x0Eu == lead or 0x0Fu == lead) {
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) { invalid = state::MALFORMED; break; }
+            if (0x0Eu == lead and 0u == codec.iso2022.designations[1]) { invalid = state::MALFORMED; break; }
+            status = 0x0Eu == lead ? status | state::ISO_2022_SHIFTED : status & static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED);
+            producesCharacter = false;
+          } else if (lead >= 0x80u) { invalid = state::MALFORMED; break; }
+          else if (lead < 0x20u or 0x7Fu == lead) unicode = lead;
+          else if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+            if (0u == designation) unicode = lead;
+            else if (6u == designation) unicode = '\\' == lead ? 0x00A5u : '~' == lead ? 0x203Eu : lead;
+            else if (5u == designation) {
+              if (lead < 0x21u or lead > 0x5Fu) { invalid = state::MALFORMED; break; }
+              unicode = 0xFF61u + lead - 0x21u;
+            } else pair = true;
+          } else if (shifted) {
+            if (0u == codec.iso2022.designations[1]) { invalid = state::MALFORMED; break; }
+            designation = codec.iso2022.designations[1]; pair = true;
+          } else unicode = lead;
+
+          if (pair) {
+            ::std::size_t beginIndex = 0u, endIndex;
+            unsigned char const first = width == 4u ? text[2] : text[0];
+            unsigned char const second = width == 4u ? text[3] : (length >= 2u ? text[1] : 0u);
+
+            if (width != 4u) width = 2u;
+            if (length < width or first < 0x21u or first > 0x7Eu or second < 0x21u or second > 0x7Eu) { invalid = state::MALFORMED; break; }
+            key = (static_cast< ::uint_least32_t>(first + 0x80u) << 8u) | (second + 0x80u);
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+              if (1u == designation or 2u == designation or 7u == designation) {
+                entries = 7u == designation ? unicode::multibyte::JIS_C6226_1978 : unicode::multibyte::EUC_JP;
+                entryCount = 7u == designation ? sizeof unicode::multibyte::JIS_C6226_1978 / sizeof(struct unicode::multibyte) : sizeof unicode::multibyte::EUC_JP / sizeof(struct unicode::multibyte);
+                if (2u == designation) key |= 0x8F0000u;
+              } else if (3u == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
+              else if (4u == designation) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
+              else { invalid = state::MALFORMED; break; }
+            } else if (STRATEGY_FORMAT_ISO_2022_KR == strategy) { entries = unicode::multibyte::EUC_KR; entryCount = sizeof unicode::multibyte::EUC_KR / sizeof(struct unicode::multibyte); }
+            else if (STRATEGY_FORMAT_HZ_GB_2312 == strategy or 'A' == designation) { entries = unicode::multibyte::GB2312; entryCount = sizeof unicode::multibyte::GB2312 / sizeof(struct unicode::multibyte); }
+            else if ('E' == designation) { entries = unicode::multibyte::ISO_2022_CN_EXT; entryCount = sizeof unicode::multibyte::ISO_2022_CN_EXT / sizeof(struct unicode::multibyte); }
+            else {
+              unsigned plane = 0u;
+              entries = unicode::multibyte::EUC_TW; entryCount = sizeof unicode::multibyte::EUC_TW / sizeof(struct unicode::multibyte);
+              if ('G' == designation) plane = 1u;
+              else if ('H' == designation) plane = 2u;
+              else if (designation >= 'I' and designation <= 'M') plane = 3u + designation - 'I';
+              else { invalid = state::MALFORMED; break; }
+              if (plane >= 2u) key |= 0x8E000000u | ((0xA0u + plane) << 16u);
+            }
+            endIndex = entryCount;
+            while (beginIndex < endIndex) {
+              ::std::size_t const midpoint = beginIndex + (endIndex - beginIndex) / 2u;
+              if (entries[midpoint].sequence < key) beginIndex = midpoint + 1u;
+              else endIndex = midpoint;
+            }
+            if (beginIndex == entryCount or entries[beginIndex].sequence != key) { invalid = state::UNSUPPORTED; break; }
+            unicode = entries[beginIndex].scalar;
+          }
+
+          if (STRATEGY_FORMAT_HZ_GB_2312 != strategy and STRATEGY_FORMAT_KOI7_SWITCHED != strategy) {
+            status &= static_cast<unsigned char>(STATUS ^ (state::ISO_2022_G1_DESIGNATED | state::ISO_2022_G2_DESIGNATED | state::ISO_2022_G3_DESIGNATED));
+            if (0u != codec.iso2022.designations[1]) status |= state::ISO_2022_G1_DESIGNATED;
+            if (0u != codec.iso2022.designations[2]) status |= state::ISO_2022_G2_DESIGNATED;
+            if (0u != codec.iso2022.designations[3]) status |= state::ISO_2022_G3_DESIGNATED;
+            if (STRATEGY_FORMAT_ISO_2022_JP == strategy or STRATEGY_FORMAT_ISO_2022_JP_2 == strategy) {
+              if (0u == codec.iso2022.designations[0]) status &= static_cast<unsigned char>(STATUS ^ state::ISO_2022_SHIFTED);
+              else status |= state::ISO_2022_SHIFTED;
+            }
+          }
+        } break;
+      }
+
+      if (0u == invalid) {
+        characterCount        = producesCharacter ? 1u : 0u;
+        state.decoder         = codec;
+        state.decoder.unicode = unicode;
+      } else if (state::UNSUPPORTED != invalid) width = 1u; // ->> Resynchronise after malformed syntax, or skip the entire unmapped graphic.
+    } break;
+
     case STRATEGY_ACCENT_PREFIX: {
       width = (
         length >= 1u and ((text[0] >= 0xC1u and text[0] <= 0xCFu)) and                                                    // ->> Non-spacing accent byte (0xC1–0xCF)
         length >= 2u and ((text[1] >= 'A'   and text[1] <= 'Z') or (text[1] >= 'a' and text[1] <= 'z') or text[1] == ' ') //       (optionally) followed by a base-letter byte
       ) ? 2u : 1u;
-    } goto done;
+    } break;
 
     case STRATEGY_FORMAT_UTF_7:
     case STRATEGY_FORMAT_UTF_7_IMAP: /* ->> RFC 2152 (UTF-7) and RFC 3501 (IMAP-modified UTF-7) pack multiple UTF-16 code units in Base64 with no byte-aligned character boundaries */ {
+      #if CHAR_BIT != 8
+        return state::UNSUPPORTED;
+      #endif
+
       unsigned accumulator = 0u;
       unsigned bits        = 0u;
       unsigned pending     = 0u;
 
       // ...
-      if (text[0] > 0x7Fu or (STRATEGY_FORMAT_UTF_7_IMAP == strategy and (text[0] < 0x20u or text[0] == 0x7Fu))) { invalid = state::MALFORMED; goto done; }
-      if (text[0] != (STRATEGY_FORMAT_UTF_7_IMAP == strategy ? '&' : '+'))                                                                   { goto done; }
-      if (length >= 2u and text[1] == '-')                                                                                       { width = 2u; goto done; } // ->> Literal `+` or `&`
+      if (text[0] > 0x7Fu or (STRATEGY_FORMAT_UTF_7_IMAP == strategy and (text[0] < 0x20u or text[0] == 0x7Fu))) { invalid = state::MALFORMED; break; }
+      if (text[0] != (STRATEGY_FORMAT_UTF_7_IMAP == strategy ? '&' : '+'))                                                                   { break; }
+      if (length >= 2u and text[1] == '-')                                                                                       { width = 2u; break; } // ->> Literal `+` or `&`
 
-      state.decoder.characterCount = 0u;
+      characterCount = 0u;
 
       while (length != width) {
         if      (text[width] == '+')                                                  accumulator = (accumulator << 6u) | 62u;
@@ -1282,33 +1247,32 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
             if      (unit >= 0x0020u and unit <= 0x007Eu and STRATEGY_FORMAT_UTF_7_IMAP == strategy) { invalid = state::MALFORMED; break; } // ->> Must be direct ASCII, or `&-`
             else if (unit >= 0xDC00u and unit <= 0xDFFFu)                                            { invalid = state::MALFORMED; break; }
             else if (unit >= 0xD800u and unit <= 0xDBFFu)                                            { pending = unit; }
-            else                                                                                     { state.decoder.characterCount++; }
+            else                                                                                     { characterCount++; }
           }
           else if (not (unit >= 0xDC00u and unit <= 0xDFFFu)) { invalid = state::MALFORMED; break; }
-          else                                                { pending = 0u; state.decoder.characterCount++; }
+          else                                                { pending = 0u; characterCount++; }
         }
       }
 
-      if (pending or 0u == state.decoder.characterCount or width == 1u or (0u != accumulator and 0u != bits)) invalid = state::MALFORMED;
+      if (pending or 0u == characterCount or width == 1u or (0u != accumulator and 0u != bits)) invalid = state::MALFORMED;
       if (STRATEGY_FORMAT_UTF_7_IMAP == strategy and (length <= width or text[width] != '-'))         invalid = state::MALFORMED; // ->> No implicit shift termination
 
       width += length > width and text[width] == '-';
-    } goto done;
+    } break;
 
-    default:;
+    default: invalid = state::UNSUPPORTED;
   }
 
   // ...
-  invalid = state::UNSUPPORTED;
   done: {
     // --> Character counts include every Unicode scalar produced by one encoded character.
     if (0u == invalid and format::TSCII == encoding) {
       struct unicode::byte const* const sequence = unicode::byte::TSCII[text[0]];
       if (0xFFFFu == sequence[0].scalar) invalid = state::MALFORMED;
       else {
-        state.decoder.characterCount = 1u;
+        characterCount = 1u;
         for (::std::size_t index = 1u; index != 4u; ++index)
-          state.decoder.characterCount += 0u != sequence[index].scalar;
+          characterCount += 0u != sequence[index].scalar;
       }
     }
     if (0u == invalid and format::BIG5_HKSCS == encoding and 2u == width) {
@@ -1323,20 +1287,19 @@ extern "C" ::std::size_t next(enum format::encoding const encoding, unsigned cha
         else                                                       end   = midpoint;
       }
       if (begin != count and key == unicode::multibyte::BIG5_HKSCS[begin].sequence)
-      state.decoder.characterCount = unicode::multibyte::BIG5_HKSCS[begin].scalarCount;
+      characterCount = unicode::multibyte::BIG5_HKSCS[begin].scalarCount;
     }
-    state.decoder.characterCount = invalid ? 0u : state.decoder.characterCount;
-    state.endianness     = endianness;
-    state.decoder.invalidCount   = invalid ? width : 0u;
+    state.decoder.characterCount = 0u != invalid ? 0u : characterCount;
+    state.endianness             = endianness;
+    state.decoder.invalidCount   = 0u != invalid ? width : 0u;
 
-    if (invalid)
-    return invalid;
-
-    state.decoder.offset += width;
-    state.status = status & STATUS;
+    if (0u == invalid) {
+      state.decoder.offset += width;
+      state.status          = status & STATUS;
+    }
   }
 
-  return width;
+  return invalid ? invalid : width;
 }
 
 extern "C" ::std::size_t length(enum format::encoding const encoding, unsigned char const text[], enum policy const policy = static_cast<enum policy>(ENDIAN_LITTLE | (INVALID_IGNORE ^ INVALID_TERMINATE)), struct state* const lengthState = NULL) /* noexcept */ {
@@ -1599,7 +1562,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
       //     Every scalar is representable without needing to enter Unicode mode.
       if (STRATEGY_FORMAT_SCSU == strategy) {
         unsigned char selected = NULL == encodeState ? 0u : encodeState -> encoder.scsu.index;
-        // --- CITE (Lapys) -> UTS #6, initial dynamic windows: https://www.unicode.org/reports/tr6/
+        // --- CITE (Lapys) -> UTS #6, initial dynamic windows: https://unicode.org/reports/tr6/
         ::uint_least32_t windows[8] = {0x0080u, 0x00C0u, 0x0400u, 0x0600u, 0x0900u, 0x3040u, 0x30A0u, 0xFF00u};
         if (NULL != encodeState) (void) ::std::memcpy(windows, encodeState -> encoder.scsu.windows, sizeof windows);
         if (0u == scalar or 0x09u == scalar or 0x0Au == scalar or 0x0Du == scalar or (scalar >= 0x20u and scalar <= 0x7Fu)) {
@@ -1660,7 +1623,7 @@ extern "C" ::std::size_t encode(enum format::encoding const encoding, unsigned c
         if ((0x0Eu == scalar or 0x0Fu == scalar) and STRATEGY_FORMAT_HZ_GB_2312 != strategy) return state::UNSUPPORTED; // ->> SO/SI are shift commands
         if (0x1Bu == scalar and STRATEGY_FORMAT_HZ_GB_2312 != strategy and STRATEGY_FORMAT_KOI7_SWITCHED != strategy) return state::UNSUPPORTED; // ->> ESC begins designations
 
-        // --- CITE (Lapys) -> ISO-2022: https://www.rfc-editor.org/rfc/rfc1468.html, https://www.rfc-editor.org/rfc/rfc1554.html, https://www.rfc-editor.org/rfc/rfc1557.html, https://www.rfc-editor.org/rfc/rfc1922.html; HZ: https://www.rfc-editor.org/rfc/rfc1843.html
+        // --- CITE (Lapys) -> ISO-2022: https://rfc-editor.org/rfc/rfc1468.html, https://rfc-editor.org/rfc/rfc1554.html, https://rfc-editor.org/rfc/rfc1557.html, https://rfc-editor.org/rfc/rfc1922.html; HZ: https://rfc-editor.org/rfc/rfc1843.html
         // ->> Prefer Unicode-to-byte mappings already used by the multibyte decoder.
         if (scalar < 0x80u) {
           destination = 0u;
@@ -3168,7 +3131,7 @@ extern "C" ::std::size_t bytelength(enum format::encoding const encoding, unsign
   return length;
 }
 
-// --- CITE (Lapys) -> Unicode BOM: https://www.unicode.org/faq/utf_bom.html; UTF-7: https://www.rfc-editor.org/rfc/rfc2152.html
+// --- CITE (Lapys) -> Unicode BOM: https://unicode.org/faq/utf_bom.html; UTF-7: https://rfc-editor.org/rfc/rfc2152.html
 extern "C" ::std::size_t bom(enum format::encoding encoding, unsigned char bom[], ::std::size_t const capacity = 0u, enum policy const endianness = ENDIAN_LITTLE) /* noexcept */ {
   switch (encoding) {
     case format::UTF_16: switch (endianness) { case ENDIAN_BIG: encoding = format::UTF_16BE; break; case ENDIAN_LITTLE: encoding = format::UTF_16LE; break; default:; } break;
